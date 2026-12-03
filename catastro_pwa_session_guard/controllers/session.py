@@ -5,13 +5,50 @@ Never patch app.js / boot_guard.js / sw.js at runtime. The source modules,
 IndexedDB and Odoo business models are left intact.
 """
 import json
+from html.parser import HTMLParser
 from pathlib import Path
 from odoo import http
 from odoo.http import request
 from odoo.tools import file_open
 from odoo.addons.catastro_pwa_retail_seller_guard.controllers.retail_security import RetailSellerGuardController
 
-VERSION = '18.0.1.0.2'
+VERSION = '18.0.1.0.3'
+
+
+class _ProductInfoText(HTMLParser):
+    """Convierte HTML de ecommerce en texto seguro con párrafos."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.parts = []
+        self.skip = 0
+
+    def handle_starttag(self, tag, attrs):
+        if tag in ('script', 'style', 'iframe'):
+            self.skip += 1
+        if not self.skip and tag in ('p', 'div', 'br', 'h1', 'h2', 'h3', 'h4', 'li', 'tr'):
+            self.parts.append('\n')
+        if not self.skip and tag == 'li':
+            self.parts.append('• ')
+
+    def handle_endtag(self, tag):
+        if tag in ('script', 'style', 'iframe'):
+            self.skip = max(0, self.skip - 1)
+        elif not self.skip and tag in ('p', 'div', 'h1', 'h2', 'h3', 'h4', 'li', 'tr'):
+            self.parts.append('\n')
+
+    def handle_data(self, data):
+        if not self.skip:
+            self.parts.append(data)
+
+
+def _product_info_text(value, limit=9000):
+    if not value:
+        return ''
+    parser = _ProductInfoText()
+    parser.feed(str(value)[:limit * 3])
+    lines = [' '.join(line.split()) for line in ''.join(parser.parts).splitlines()]
+    return '\n'.join(line for line in lines if line)[:limit]
 
 
 class PwaSessionGuard(RetailSellerGuardController):
@@ -40,6 +77,8 @@ class PwaSessionGuard(RetailSellerGuardController):
                 '@media(max-width:560px){#pwa-session-check{margin:16vh 20px 0}}'
                 '</style>'
                 '<script defer src="/catastro/pwa-session/guard.js?v=' + VERSION + '"></script>'
+                '<link rel="stylesheet" href="/catastro/pwa-session/product-info.css?v=' + VERSION + '">'
+                '<script defer src="/catastro/pwa-session/product-info.js?v=' + VERSION + '"></script>'
             )
             if '</head>' in html:
                 html = html.replace('</head>', tag + '</head>', 1)
@@ -109,6 +148,109 @@ class PwaSessionGuard(RetailSellerGuardController):
         path = Path(__file__).resolve().parent.parent / 'static' / 'src' / 'pwa' / 'guard.js'
         return request.make_response(path.read_bytes(), headers=[
             ('Content-Type', 'application/javascript; charset=utf-8'),
+            ('Cache-Control', 'no-store, max-age=0'),
+            ('X-Content-Type-Options', 'nosniff'),
+        ])
+
+    @http.route('/catastro/pwa-session/product-info', type='json', auth='user',
+                methods=['POST'], readonly=True)
+    def pwa_product_info(self, product_id=None, partner_id=None):
+        """Lee datos comerciales del producto ya accesible al cotizador.
+
+        Sin sudo ni cargas masivas. Se valida el cliente y producto con los
+        mismos métodos de la ruta original de fotografía de Catastro PWA.
+        """
+        from odoo.exceptions import AccessError, ValidationError
+        try:
+            pid = int(product_id)
+        except (TypeError, ValueError):
+            raise ValidationError('Producto inválido.')
+        if pid <= 0:
+            raise ValidationError('Producto inválido.')
+        self._quote_partner(partner_id)
+        self._quote_access('read')
+        product = self._quote_find_products(product_ids=[pid])
+        if not product or len(product) != 1:
+            raise AccessError('Producto no disponible para este usuario.')
+        template = product.product_tmpl_id
+
+        def info_from(records, names):
+            for record in records:
+                for key in names:
+                    if key not in record._fields:
+                        continue
+                    value = record[key]
+                    if value:
+                        result = _product_info_text(value)
+                        if result:
+                            return result
+            return ''
+
+        # website_sale puede no estar instalado: no declarar dependencia.
+        website_description = info_from([template, product],
+            ['description_ecommerce', 'website_description'])
+        sales_description = info_from([product, template], ['description_sale'])
+        variant_description = info_from([product], ['product_variant_description'])
+
+        brand = ''
+        for record in (product, template):
+            for field_name in ('product_brand_id', 'brand_id', 'mobile_brand_id'):
+                if field_name in record._fields and record[field_name]:
+                    value = record[field_name]
+                    brand = value.display_name if hasattr(value, 'display_name') else str(value)
+                    break
+            if brand:
+                break
+
+        attributes = []
+        if 'product_template_attribute_value_ids' in product._fields:
+            for item in product.product_template_attribute_value_ids[:35]:
+                attributes.append({'name': item.attribute_id.display_name or '',
+                                   'value': item.name or ''})
+
+        website_categories = []
+        for field_name in ('public_categ_ids', 'website_public_categ_ids'):
+            if field_name in template._fields:
+                website_categories = template[field_name][:20].mapped('display_name')
+                break
+
+        tags = []
+        for field_name in ('website_tag_ids', 'product_tag_ids'):
+            if field_name in template._fields:
+                tags = template[field_name][:20].mapped('display_name')
+                break
+
+        return {
+            'id': product.id,
+            'name': product.display_name,
+            'sku': product.default_code or '',
+            'category': product.categ_id.display_name or '',
+            'uom': product.uom_id.display_name or '',
+            'brand': brand,
+            'website_description': website_description,
+            'sales_description': sales_description,
+            'variant_description': variant_description,
+            'attributes': attributes,
+            'website_categories': website_categories,
+            'tags': tags,
+        }
+
+    @http.route('/catastro/pwa-session/product-info.js', type='http', auth='public',
+                methods=['GET'], csrf=False, sitemap=False)
+    def pwa_product_info_js(self, **kwargs):
+        path = Path(__file__).resolve().parent.parent / 'static' / 'src' / 'pwa' / 'product_info.js'
+        return request.make_response(path.read_bytes(), headers=[
+            ('Content-Type', 'application/javascript; charset=utf-8'),
+            ('Cache-Control', 'no-store, max-age=0'),
+            ('X-Content-Type-Options', 'nosniff'),
+        ])
+
+    @http.route('/catastro/pwa-session/product-info.css', type='http', auth='public',
+                methods=['GET'], csrf=False, sitemap=False)
+    def pwa_product_info_css(self, **kwargs):
+        path = Path(__file__).resolve().parent.parent / 'static' / 'src' / 'pwa' / 'product_info.css'
+        return request.make_response(path.read_bytes(), headers=[
+            ('Content-Type', 'text/css; charset=utf-8'),
             ('Cache-Control', 'no-store, max-age=0'),
             ('X-Content-Type-Options', 'nosniff'),
         ])

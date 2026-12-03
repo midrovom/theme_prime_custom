@@ -1,3 +1,11 @@
+# Catastro PWA - Sesiones privadas + Ficha informativa de productos
+
+Versión: 18.0.1.0.3
+
+> Actualización de la versión estable 18.0.1.0.2. Sigue sin alterar el JavaScript principal ni los datos offline.
+
+Consulte `ACTUALIZACION_18.0.1.0.3.md` para instalación, nuevos campos informativos y pruebas.
+
 # Catastro PWA: sesiones privadas y recuperación de arranque 18.0.1.0.2
 
 ## Qué corrige

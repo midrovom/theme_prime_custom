@@ -1,0 +1,20 @@
+/* Solo estilos de la ficha de información; el zoom original sigue funcionando. */
+.quote-image-dialog:has(.pwa-product-info){overflow-y:auto;overscroll-behavior:contain;max-height:94dvh}
+.quote-image-dialog:has(.pwa-product-info) .quote-zoom-bar{position:sticky;z-index:2;top:-15px;background:#fff;padding:8px 2px;border-bottom:1px solid #eceaf3}
+.quote-image-dialog:has(.pwa-product-info) .quote-zoom-body{max-height:50dvh}
+.pwa-product-info{padding:14px 4px 12px;margin-top:10px;border-top:1px solid #e9e6f1;color:#292734;overflow-wrap:anywhere;font-size:14px;line-height:1.55}
+.pwa-info-heading{font-size:17px;line-height:1.4;margin:0 0 12px;font-weight:750}
+.pwa-info-name{font-size:16px;line-height:1.4;margin:0 0 12px;font-weight:650}
+.pwa-info-section{margin:15px 0}
+.pwa-info-section h4{font-size:14px;margin:0 0 5px;font-weight:750}
+.pwa-info-section p{white-space:pre-line;margin:0;line-height:1.6;overflow-wrap:anywhere}
+.pwa-info-facts,.pwa-info-attributes{display:grid;grid-template-columns:minmax(100px,35%) minmax(0,1fr);gap:6px 12px;margin:8px 0 14px}
+.pwa-info-facts dt,.pwa-info-attributes dt{font-weight:650;color:#615c6d}
+.pwa-info-facts dd,.pwa-info-attributes dd{margin:0;min-width:0}
+.pwa-info-loading,.pwa-info-empty,.pwa-info-error{color:#706b80;margin:6px 0;line-height:1.6}
+@media(max-width:550px){
+ .quote-image-dialog:has(.pwa-product-info){width:96vw;max-height:94dvh}
+ .quote-image-dialog:has(.pwa-product-info) .quote-zoom-body{max-height:40dvh}
+ .pwa-product-info{padding:12px 2px;font-size:14px}
+ .pwa-info-facts,.pwa-info-attributes{grid-template-columns:minmax(80px,36%) minmax(0,1fr)}
+}
