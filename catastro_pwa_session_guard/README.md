@@ -1,116 +1,41 @@
-# Catastro PWA - Sesiones privadas e instalación (Odoo 18)
+# Catastro PWA: sesiones privadas y recuperación de arranque 18.0.1.0.2
 
-## Alcance
+## Qué corrige
 
-Complemento **sin cambios a los archivos** de `conedera_odoo_census_mobile`,
-`stock_api_assing`, Loyalty ni Catastro base.
+La versión 18.0.1.0.1 entregaba un `app.js` generado dinámicamente y cambiaba el HTML y el Service Worker de la PWA. Si la versión de `app.js` instalada no coincidía con lo esperado, el navegador podía quedarse mostrando «No se pudo iniciar la aplicación».
 
-- **Pendientes:** visibles exclusivamente cuando `user_id` y `company_id` de la operación
-  coinciden con la sesión actual verificada contra Odoo. En perfil **Tienda**, solo
-  se visualizan cotizaciones (`quote`). No se eliminan pendientes de otras cuentas.
-- **Sincronización:** el lote se limita a los pendientes de la cuenta y empresa actual.
-  Los registros antiguos sin identificador de usuario o empresa se conservan pero
-  se ocultan; requieren una revisión administrativa para adjudicarlos, **sin
-  sincronizarlos de forma anónima**.
-- **Sesiones:** botón **Salir** en la cabecera y **Cerrar sesión** en Más; avisa si
-  hay operaciones pendientes y usa el cierre de sesión nativo de Odoo.
-  **Iniciar sesión** redirige al inicio de sesión seguro de Odoo y retorna a
-  `/catastro/app`.
-- **Interfaz:** no incluye enlaces a la interfaz administrativa `/web` (la pantalla
-  de autenticación sigue siendo la nativa de Odoo).
-- **Instalación:** manifiesto independiente, iconos PNG de 192 y 512 píxeles,
-  modo `standalone`, Service Worker y una ayuda de instalación en Más.
+En 18.0.1.0.2 se elimina **completamente** el parcheo dinámico del `app.js`, `boot_guard.js` y `sw.js`. Los archivos originales del módulo `conedera_odoo_census_mobile` se sirven directamente, sin alterarlos. Se carga un `guard.js` independiente para validar la sesión y presentar controles de cuenta.
 
-## Requisitos
+Además, los endpoints heredados `/catastro/pwa-session/app.js` y `/catastro/pwa-session/boot_guard.js` devuelven los archivos originales por compatibilidad con páginas cacheadas anteriormente.
 
-- Odoo 18 Community.
-- `conedera_odoo_census_mobile` instalado.
-- `catastro_pwa_retail_seller_guard` instalado (control de acceso en las rutas
-  de búsqueda, detalle, duplicación, PDF y envío Radis para el perfil Tienda).
-- **HTTPS con un dominio y certificado válido** para que los navegadores ofrezcan
-  instalación real y Service Worker. En `http://104.248.60.62:8074` no podrá
-  completarse una instalación PWA estándar.
+## Instalación segura
 
-## Instalación
+1. Respaldar base de datos y addons; no borrar datos del sitio/IndexedDB del teléfono.
+2. **Sustituir** la carpeta `catastro_pwa_session_guard` completa por la de este ZIP (NO fusionar o mezclar con los archivos de 18.0.1.0.1). Los archivos obsoletos `utils/patcher.py` ya no se usan.
+3. Reiniciar **todos** los procesos/workers de Odoo 18.
+4. Actualizar el módulo `catastro_pwa_session_guard` a 18.0.1.0.2 en Odoo. No desinstalar ni reinstalar el módulo principal.
+5. Desde el mismo teléfono, con conexión, abrir `/catastro/app?session_fix=18.0.1.0.2` y entrar con la cuenta correspondiente.
+6. Revisar `/catastro/pwa-session/health` después de iniciar sesión. Debe devolver `"app_js_mode": "original_static_no_rewrite"` y `"session_guard_version": "18.0.1.0.2"`.
 
-1. Hacer copia de seguridad (base de datos, filestore y addons) y sincronizar
-   los pendientes propios cuando sea posible.
-2. Copiar la carpeta `catastro_pwa_session_guard` en `addons_path`.
-3. Verificar que la versión de `catastro_pwa_retail_seller_guard` esté instalada.
-4. Reiniciar todos los workers de Odoo, actualizar lista de aplicaciones e instalar
-   **Catastro PWA - Sesiones privadas e instalacion**.
-5. Abrir `/catastro/app?session_fix=1` con conexión y forzar recarga de la interfaz.
-6. Probar cuentas de vendedores distintos de la misma empresa, distintas empresas,
-   Tienda y Campo, y la salida/reentrada de sesión.
+En caso de persistir el fallo, comprobar en Herramientas para desarrolladores > Network que `/conedera_odoo_census_mobile/static/src/pwa/app.js` devuelve HTTP 200 con JavaScript válido. El complemento ya no sustituye ese recurso.
 
-## Privacidad y modo sin conexión
+## Seguridad de Pendientes
 
-El complemento no borra IndexedDB ni las operaciones previas. Por privacidad,
-la PWA **requiere verificar la identidad contra el servidor al abrir una sesión
-nueva** antes de mostrar datos locales sensibles. Después de esa verificación,
-se puede continuar durante una pérdida temporal de cobertura mientras la app
-permanezca abierta. Volver a abrirla sin conexión después de cerrarla puede
-requerir conectividad para revalidar la cuenta; esto impide mostrar datos de
-un vendedor anterior en un dispositivo compartido.
+- La sesión se verifica en el servidor antes de mostrar datos del dispositivo.
+- La vista local `Pendientes` está oculta hasta que los registros se pueden asociar al usuario y compañía activos. Los usuarios de Tienda solo ven las operaciones de tipo `quote`.
+- Los registros de otras cuentas permanecen en IndexedDB; no se eliminan por la actualización.
+- El endpoint nativo `/catastro/app/sync` ya comprueba `user_id` y `company_id` antes de procesar las operaciones. Este complemento evita la opción de sincronización manual cuando existen operaciones de otras sesiones en la misma cola.
+- El perfil de Tienda conserva los controles de acceso a proformas en el addon `catastro_pwa_retail_seller_guard`, que es dependencia de este complemento.
 
-La privacidad de la interfaz no equivale a cifrado de IndexedDB: proteger el
-móvil con autenticación del sistema operativo continúa siendo importante.
+**Importante:** el código JavaScript principal de la PWA sigue perteneciendo al módulo original. El complemento añade controles sobre la interfaz de forma independiente. La sincronización automática de registros locales mezclados en un dispositivo compartido puede seguir fallando de forma segura por las verificaciones de origen del módulo principal; no se eliminan operaciones. Para aislar por completo su procesamiento y soportar múltiples sesiones offline en el mismo dispositivo, corresponde una refactorización del almacenamiento interno de la PWA.
 
-## Compatibilidad
+## PWA instalada
 
-El complemento adapta en memoria los archivos JS de la versión **instalada**
-por Odoo, en vez de copiar un JS antiguo y perder personalizaciones recientes.
-Las transformaciones se han probado sobre el ZIP disponible
-`conedera_odoo_census_mobile` 18.0.1.5.27. Si la versión instalada cambia
-sustancialmente los puntos de integración, la adaptación se detiene con un
-error explícito en vez de omitir el filtro de seguridad silenciosamente.
-Por eso se recomienda ensayar primero en una base de pruebas.
+Con HTTP por IP (`http://104.248.60.62:8074`) la instalación PWA completa y el Service Worker no están garantizados. Usar dominio con HTTPS para instalación y lanzamiento offline. El botón de cerrar sesión funciona con conexión e invoca el logout nativo de Odoo.
 
-## Pruebas realizadas
+## Pruebas locales
 
-- Compilación Python.
-- Sintaxis JavaScript (Node 22).
-- Validación de los parches de HTML y Service Worker.
-- Filtrado simulado: usuario 11/empresa 2 ve su propia cotización y no las
-  de usuario 12, empresa 4, las de Catastro o las no atribuidas.
-- Integridad ZIP.
-
-**No incluye pruebas conectadas a la base de datos PostgreSQL de producción**
-ni prueba de instalación real con un navegador a través de HTTPS.
-
-## Actualización correctiva 18.0.1.0.1 (3 de diciembre de 2026)
-
-Se corrigió un problema de arranque del complemento 18.0.1.0.0: el servidor
-adaptaba en memoria `app.js` con coincidencias textuales demasiado rígidas.
-Al variar el JavaScript de la PWA instalada, la ruta del archivo podía fallar
-con HTTP 500 y el navegador terminaba mostrando «La pantalla tardó demasiado».
-
-- Se mantienen obligatorios los anclajes de seguridad (identidad, filtro de
-  pendientes y filtro de sincronización), pero los cambios visuales son
-  opcionales. No se modifica el código original de `conedera_odoo_census_mobile`.
-- Los archivos JavaScript del complemento se sirven como recursos estáticos
-  públicos, igual que los JavaScript originales. No contienen datos de usuarios.
-  La autenticación de las consultas y la navegación sigue siendo la de Odoo.
-- Si el esquema de JS instalado es incompatible, el servidor entrega un mensaje
-  de diagnóstico explícito en vez de HTML de error en la ruta JS o un spinner
-  indefinido. En ese caso NO se entrega una versión sin filtros de seguridad.
-- Se conserva el enlace de inicio de sesión, antes afectado por una regla de
-  limpieza indiscriminada de enlaces a `/web`.
-- El Service Worker acepta la nueva versión de los archivos y mantiene la
-  configuración de caché sin tocar IndexedDB.
-
-### Prueba del estado de compatibilidad
-
-Con sesión iniciada visite `/catastro/pwa-session/health`: deberá responder
-`app_js_status: "compatible"` y `session_guard_version: "18.0.1.0.1"`.
-Si responde `incompatible`, revise el log de Odoo y facilite el ZIP **exacto**
-de `conedera_odoo_census_mobile` que está desplegado en ese servidor.
-
-### Actualización sin perder pendientes
-
-Reemplace **solo** `catastro_pwa_session_guard` 18.0.1.0.0 por 18.0.1.0.1,
-reinicie todos los procesos Odoo y **actualice** ese módulo desde Aplicaciones.
-Cierre las pestañas abiertas de Catastro y visite
-`/catastro/app?session_fix=18.0.1.0.1`. Si persiste la interfaz anterior,
-utilice «Reparar caché de la interfaz», que no elimina la base IndexedDB.
-No desinstale la PWA, no use «Borrar datos del sitio» ni elimine las colas locales.
+- Sintaxis de Python y JavaScript.
+- Arranque de `app.js` original con protección de sesión por JS separado en Chromium, usando autenticación y datos simulados.
+- Verificación de que los scripts heredados son entregados sin modificación y no existe importación del antiguo `utils/patcher.py`.
+- **No se ha probado** en PostgreSQL/Odoo reales; validar en una copia del servidor antes de producción.
