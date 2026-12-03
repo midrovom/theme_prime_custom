@@ -11,6 +11,11 @@ class RdepPeriodFormat(models.Model):
     rdep_default_treaty = fields.Char('Convenio por defecto (propuesta)', default='NA')
     rdep_default_net_salary = fields.Char('Sistema salario neto por defecto (propuesta)', default='1')
 
+    def action_export_rdep_simulation(self):
+        self.ensure_one()
+        self.check_access('read')
+        return self.env['radis.rdep.export.control'].create({'period_id': self.id}).action_download_rdep(simulation=True)
+
     def action_export_rdep_format(self):
         self.ensure_one()
         self.check_access('read')
@@ -19,6 +24,11 @@ class RdepPeriodFormat(models.Model):
 
 class RdepComplementFormat(models.Model):
     _inherit = 'radis.rdep.complement'
+
+    rdep_origin_disability_count = fields.Integer(related='employee_id.registros_discapacidad', string='Registros discapacidad RADIS')
+    rdep_origin_disability_percent = fields.Integer(related='employee_id.porcentaje_discapacidad', string='Porcentaje discapacidad RADIS')
+    rdep_origin_dec3_monthly = fields.Monetary(related='employee_id.decimo_tercero_mensual', string='Décimo tercero mensual de origen', currency_field='currency_id')
+    rdep_origin_dec3_provision = fields.Monetary(related='employee_id.provision_decimo_tercero', string='Provisión décimo tercero de origen', currency_field='currency_id')
 
     rdep_galapagos = fields.Selection([('NO','NO'),('SI','SI')], string='Beneficiario de Galápagos')
     rdep_special_condition = fields.Selection([('NO','NO'),('SI','SI')], string='Discapacidad / enfermedad catastrófica, rara o huérfana (propia o a cargo)')

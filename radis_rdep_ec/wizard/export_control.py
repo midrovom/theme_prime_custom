@@ -72,7 +72,7 @@ class RdepExportControl(models.TransientModel):
         self.write({'file':base64.b64encode(out.getvalue()),'filename':'RDEP_CONTROL_%s_%s.xlsx'%(p.source_company_code,p.year)})
         return {'type':'ir.actions.act_url','url':'/web/content?'+urlencode({'model':self._name,'id':self.id,'field':'file','filename_field':'filename','download':'true'}),'target':'self'}
 
-    def action_download_rdep(self):
+    def action_download_rdep(self, simulation=False):
         self.ensure_one()
         p = self.period_id
         p.check_access('read')
@@ -83,15 +83,18 @@ class RdepExportControl(models.TransientModel):
         append_safe(sheet, HEADERS)
         obs = wb.create_sheet('Observaciones')
         append_safe(obs, ['Código RADIS','Identificación','Trabajador','Observación'])
+        audit = wb.create_sheet('Conciliacion beneficios')
+        append_safe(audit,['Código RADIS','Identificación','Trabajador','Registros discapacidad RADIS','Porcentaje discapacidad RADIS','Décimo tercero mensual','Provisión décimo tercero','Décimo tercero adicional','Décimo tercero en Excel','Utilidad calculada vigente (año de generación)','Utilidad registrada (año de pago)','Utilidad en Excel'])
         control = wb.create_sheet('Control')
         append_safe(control, ['Concepto','Valor'])
         for row in [
-            ['Estado','BORRADOR — formato de revisión, no archivo oficial SRI'],
+            ['Estado','SIMULACIÓN — NO DECLARAR' if simulation else 'BORRADOR — formato de revisión, no archivo oficial SRI'],
             ['Empresa',p.company_id.name],['RUC',p.source_ruc],['Ejercicio',p.year],
             ['Última importación',str(p.last_import or '')],
+            ['Reparto del ejercicio','VIGENTE' if p.utility_valid else 'NO CALCULADO O DESACTUALIZADO; no se incluye como simulación'],
             ['Clasificación','Ingreso base como materia IESS, provisional; revisar reclasificaciones.'],
-            ['Utilidades','Solo importes registrados en complementos del año de pago; no el reparto simulado.'],
-            ['Provisiones','No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
+            ['Utilidades','SIMULACIÓN: si no existe utilidad registrada, muestra reparto vigente de este período (año de generación), no acredita pago.' if simulation else 'Solo importes registrados en complementos del año de pago; no el reparto simulado.'],
+            ['Provisiones','SIMULACIÓN: si décimo tercero registrado es cero y complementos sin confirmar, muestra provisión positiva como estimación, no pago.' if simulation else 'No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
             ['Impuesto','Impuesto causado y rebaja solo si se ingresan y confirman externamente.'],
             ['Ceros','Importes preliminares; consultar Observaciones para NULL de origen y complementos no confirmados.'],
             ['Códigos','Valores por defecto según ejemplo del usuario, no catálogo oficial verificado.'],
@@ -105,7 +108,10 @@ class RdepExportControl(models.TransientModel):
                 continue
             c=e.complement_ids[:1]
             raw=e.raw_data or {}
-            values,issues=build_row(raw,{k:c[k] for k in keys} if c else {},defaults)
+            calculated = c.utility_total if c and p.utility_valid else None
+            values,issues=build_row(raw,{k:c[k] for k in keys} if c else {},defaults,simulation=simulation,calculated_utility=calculated)
+            append_safe(audit,[e.codigo_persona,e.identificacion,e.display_label,raw.get('registros_discapacidad'),raw.get('porcentaje_discapacidad'),float(raw['decimo_tercero_mensual']) if raw.get('decimo_tercero_mensual') is not None else None,float(raw['provision_decimo_tercero']) if raw.get('provision_decimo_tercero') is not None else None,c.decimo_tercero_adicional if c else None,values[20],calculated,c.utilidades if c else None,values[17]])
+            for j in range(6,13): audit.cell(audit.max_row,j).number_format='#,##0.00'
             if not c: issues.append('No existe complemento tributario.')
             if e.source_changed: issues.append('Origen modificado en reimportación: revisar.')
             # Numeric amounts, literal text codes; no formulas from untrusted source.
@@ -123,8 +129,9 @@ class RdepExportControl(models.TransientModel):
             cell=sheet.cell(1,i)
             # distinguish tax columns and preliminary derived values.
             if i in (26,38,39,40,41): cell.fill=PatternFill('solid',fgColor='714B67')
+        format_sheet(audit,{3:42})
         format_sheet(obs,{1:20,2:22,3:42,4:100})
         format_sheet(control,{1:30,2:100})
         out=io.BytesIO(); wb.save(out)
-        self.write({'file':base64.b64encode(out.getvalue()),'filename':'RDEP_PRELIMINAR_%s_%s.xlsx'%(p.source_company_code,p.year)})
+        self.write({'file':base64.b64encode(out.getvalue()),'filename':('RDEP_SIMULACION_%s_%s.xlsx' if simulation else 'RDEP_PRELIMINAR_%s_%s.xlsx')%(p.source_company_code,p.year)})
         return {'type':'ir.actions.act_url','url':'/web/content?'+urlencode({'model':self._name,'id':self.id,'field':'file','filename_field':'filename','download':'true'}),'target':'self'}
