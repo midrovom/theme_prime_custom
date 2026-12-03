@@ -1,0 +1,7 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_rdep_period_user,rdep.period.user,model_radis_rdep_period,group_rdep_user,1,0,0,0
+access_rdep_period_manager,rdep.period.manager,model_radis_rdep_period,group_rdep_manager,1,1,1,0
+access_rdep_employee_user,rdep.employee.user,model_radis_rdep_employee,group_rdep_user,1,0,0,0
+access_rdep_complement_user,rdep.complement.user,model_radis_rdep_complement,group_rdep_user,1,1,0,0
+access_rdep_log_user,rdep.log.user,model_radis_rdep_sync_log,group_rdep_user,1,0,0,0
+access_rdep_import_manager,rdep.import.manager,model_radis_rdep_import,group_rdep_manager,1,1,1,1
