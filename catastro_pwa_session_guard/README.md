@@ -77,3 +77,40 @@ Por eso se recomienda ensayar primero en una base de pruebas.
 
 **No incluye pruebas conectadas a la base de datos PostgreSQL de producción**
 ni prueba de instalación real con un navegador a través de HTTPS.
+
+## Actualización correctiva 18.0.1.0.1 (3 de diciembre de 2026)
+
+Se corrigió un problema de arranque del complemento 18.0.1.0.0: el servidor
+adaptaba en memoria `app.js` con coincidencias textuales demasiado rígidas.
+Al variar el JavaScript de la PWA instalada, la ruta del archivo podía fallar
+con HTTP 500 y el navegador terminaba mostrando «La pantalla tardó demasiado».
+
+- Se mantienen obligatorios los anclajes de seguridad (identidad, filtro de
+  pendientes y filtro de sincronización), pero los cambios visuales son
+  opcionales. No se modifica el código original de `conedera_odoo_census_mobile`.
+- Los archivos JavaScript del complemento se sirven como recursos estáticos
+  públicos, igual que los JavaScript originales. No contienen datos de usuarios.
+  La autenticación de las consultas y la navegación sigue siendo la de Odoo.
+- Si el esquema de JS instalado es incompatible, el servidor entrega un mensaje
+  de diagnóstico explícito en vez de HTML de error en la ruta JS o un spinner
+  indefinido. En ese caso NO se entrega una versión sin filtros de seguridad.
+- Se conserva el enlace de inicio de sesión, antes afectado por una regla de
+  limpieza indiscriminada de enlaces a `/web`.
+- El Service Worker acepta la nueva versión de los archivos y mantiene la
+  configuración de caché sin tocar IndexedDB.
+
+### Prueba del estado de compatibilidad
+
+Con sesión iniciada visite `/catastro/pwa-session/health`: deberá responder
+`app_js_status: "compatible"` y `session_guard_version: "18.0.1.0.1"`.
+Si responde `incompatible`, revise el log de Odoo y facilite el ZIP **exacto**
+de `conedera_odoo_census_mobile` que está desplegado en ese servidor.
+
+### Actualización sin perder pendientes
+
+Reemplace **solo** `catastro_pwa_session_guard` 18.0.1.0.0 por 18.0.1.0.1,
+reinicie todos los procesos Odoo y **actualice** ese módulo desde Aplicaciones.
+Cierre las pestañas abiertas de Catastro y visite
+`/catastro/app?session_fix=18.0.1.0.1`. Si persiste la interfaz anterior,
+utilice «Reparar caché de la interfaz», que no elimina la base IndexedDB.
+No desinstale la PWA, no use «Borrar datos del sitio» ni elimine las colas locales.
