@@ -56,7 +56,7 @@ class RdepImport(models.TransientModel):
             elif row.raw_data != data or row.source_missing:
                 vals['source_changed'] = True
                 row.write(vals)
-                row.complement_ids.write({'state':'draft','amounts_confirmed':False})
+                row.complement_ids.write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False})
                 changed += 1
             else:
                 row.write({'imported_at':now})
@@ -67,11 +67,11 @@ class RdepImport(models.TransientModel):
         missing = len(absent)
         newly_absent = absent.filtered(lambda e:not e.source_missing)
         newly_absent.write({'source_missing':True,'source_changed':True})
-        newly_absent.mapped('complement_ids').write({'state':'draft','amounts_confirmed':False})
+        newly_absent.mapped('complement_ids').write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False})
         all_rows = Employee.search([('period_id','=',period.id)])
         no_comp = all_rows.filtered(lambda e:not e.complement_ids)
         if no_comp:
-            Complement.create([{'employee_id':e.id} for e in no_comp])
+            Complement.create([{'employee_id':e.id,'family_count':e.cargas_sri_candidatas,'utility_days':e.dias_nomina if 0 <= e.dias_nomina <= 366 else 0,'utility_loads':e.cargas_utilidades_candidatas} for e in no_comp])
         self.env['radis.rdep.sync.log'].sudo().create({'period_id':period.id,'filename':self.filename,'checksum':hashlib.sha256(raw).hexdigest(),'imported_by':self.env.uid,'imported_at':now,'created_count':created,'changed_count':changed,'unchanged_count':unchanged,'missing_count':missing})
-        period.sudo().write({'last_import':now})
+        period.sudo().write({'last_import':now,'utility_roster_confirmed':False,'utility_payment_confirmed':False})
         return {'type':'ir.actions.act_window','name':'Período RDEP','res_model':'radis.rdep.period','res_id':period.id,'view_mode':'form','target':'current'}

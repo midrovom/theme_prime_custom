@@ -7,6 +7,8 @@ from decimal import Decimal, InvalidOperation
 from openpyxl import load_workbook
 
 SPEC = {'empresa': 'INTEGER', 'ruc': 'TEXT', 'razon_social': 'TEXT', 'ejercicio': 'INTEGER', 'codigo_persona': 'BIGINT', 'tipo_identificacion': 'TEXT', 'identificacion': 'TEXT', 'apellidos': 'TEXT', 'nombres': 'TEXT', 'meses_pagados': 'BIGINT', 'roles_pagados': 'BIGINT', 'roles_pendientes': 'BIGINT', 'liquidaciones_pagadas': 'BIGINT', 'liquidaciones_pendientes': 'BIGINT', 'sueldo': 'NUMERIC', 'horas_suplementarias': 'NUMERIC', 'horas_extras': 'NUMERIC', 'comisiones': 'NUMERIC', 'movilizacion': 'NUMERIC', 'ingresos_base': 'NUMERIC', 'decimo_tercero_mensual': 'NUMERIC', 'decimo_cuarto_mensual': 'NUMERIC', 'fondos_reserva_mensual': 'NUMERIC', 'provision_decimo_tercero': 'NUMERIC', 'provision_decimo_cuarto': 'NUMERIC', 'fondos_reserva_acumulados': 'NUMERIC', 'provision_vacaciones': 'NUMERIC', 'aporte_personal_iess': 'NUMERIC', 'impuesto_renta_registrado': 'NUMERIC', 'aporte_patronal_iess': 'NUMERIC', 'rubros_sin_valor': 'BIGINT', 'version_esquema': 'TEXT', 'tipo_identificacion_sri': 'TEXT', 'fecha_nacimiento': 'DATE', 'edad': 'INTEGER', 'pais_domicilio': 'INTEGER', 'registros_discapacidad': 'BIGINT', 'porcentaje_discapacidad': 'INTEGER', 'dependientes_activos': 'BIGINT', 'dependientes_discapacidad': 'BIGINT', 'primer_inicio_contrato': 'DATE', 'ultimo_fin_contrato': 'DATE', 'contratos_en_periodo': 'BIGINT', 'contratos_sin_fin': 'BIGINT', 'observacion_identificacion': 'TEXT'}
+OPTIONAL = {"dias_nomina": "INTEGER", "cargas_utilidades_candidatas": "INTEGER", "cargas_sri_candidatas": "INTEGER"}
+SPEC.update(OPTIONAL)
 MONEY = [k for k,v in SPEC.items() if v == 'NUMERIC']
 COUNTS = [k for k,v in SPEC.items() if v in ('INTEGER','BIGINT')]
 MAX_ROWS = 20000
@@ -86,7 +88,10 @@ def _rows(raw, filename):
             for row in sheet.iter_rows(max_col=len(SPEC)):
                 if any(c.data_type == 'f' for c in row):
                     raise ImportErrorRdep('No se admiten fórmulas en el archivo de origen')
-                yield [c.value for c in row]
+                values = [c.value for c in row]
+                while values and values[-1] is None:
+                    values.pop()
+                yield values
         finally:
             book.close()
     elif filename.lower().endswith('.csv'):
@@ -103,7 +108,7 @@ def parse(raw,filename,empresa,anio,ruc):
         if not header:
             raise ImportErrorRdep('No se encontraron encabezados')
         header=[str(x).strip().lower() if x is not None else '' for x in header]
-        if len(header)!=len(SPEC) or len(set(header))!=len(header) or set(header)!=set(SPEC):
+        if len(set(header))!=len(header) or not (set(SPEC)-set(OPTIONAL)) <= set(header) or not set(header) <= set(SPEC):
             raise ImportErrorRdep('Encabezados incompatibles. Faltan: %s. Sobran: %s' % (', '.join(sorted(set(SPEC)-set(header))), ', '.join(sorted(set(header)-set(SPEC)))))
         records={}
         for line,row in enumerate(iterator,2):
@@ -111,10 +116,14 @@ def parse(raw,filename,empresa,anio,ruc):
                 raise ImportErrorRdep('Máximo 20.000 filas por archivo')
             if all(v is None or v == '' for v in row):
                 continue
+            if len(row) < len(header) and filename.lower().endswith(".xlsx"):
+                row += [None]*(len(header)-len(row))
             if len(row)!=len(header):
                 raise ImportErrorRdep(f'Fila {line}: número de columnas incorrecto')
             try:
                 d={k:_convert(k,v) for k,v in zip(header,row)}
+                for k in OPTIONAL:
+                    d.setdefault(k,None)
                 if d['empresa']!=empresa or d['ejercicio']!=anio or d['ruc']!=ruc:
                     raise ImportErrorRdep('empresa, ejercicio o RUC no coinciden con el período seleccionado')
                 if d['version_esquema']!='1.0':
