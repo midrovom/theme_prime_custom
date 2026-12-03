@@ -71,3 +71,60 @@ class RdepExportControl(models.TransientModel):
         out=io.BytesIO(); wb.save(out)
         self.write({'file':base64.b64encode(out.getvalue()),'filename':'RDEP_CONTROL_%s_%s.xlsx'%(p.source_company_code,p.year)})
         return {'type':'ir.actions.act_url','url':'/web/content?'+urlencode({'model':self._name,'id':self.id,'field':'file','filename_field':'filename','download':'true'}),'target':'self'}
+
+    def action_download_rdep(self):
+        self.ensure_one()
+        p = self.period_id
+        p.check_access('read')
+        from .rdep_layout import HEADERS, TEXT_COLUMNS, MONEY_COLUMNS, build_row
+        wb = Workbook()
+        sheet = wb.active
+        sheet.title = 'RDEP'
+        append_safe(sheet, HEADERS)
+        obs = wb.create_sheet('Observaciones')
+        append_safe(obs, ['Código RADIS','Identificación','Trabajador','Observación'])
+        control = wb.create_sheet('Control')
+        append_safe(control, ['Concepto','Valor'])
+        for row in [
+            ['Estado','BORRADOR — formato de revisión, no archivo oficial SRI'],
+            ['Empresa',p.company_id.name],['RUC',p.source_ruc],['Ejercicio',p.year],
+            ['Última importación',str(p.last_import or '')],
+            ['Clasificación','Ingreso base como materia IESS, provisional; revisar reclasificaciones.'],
+            ['Utilidades','Solo importes registrados en complementos del año de pago; no el reparto simulado.'],
+            ['Provisiones','No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
+            ['Impuesto','Impuesto causado y rebaja solo si se ingresan y confirman externamente.'],
+            ['Ceros','Importes preliminares; consultar Observaciones para NULL de origen y complementos no confirmados.'],
+            ['Códigos','Valores por defecto según ejemplo del usuario, no catálogo oficial verificado.'],
+        ]: append_safe(control,row)
+        defaults={'establishment':p.rdep_default_establishment,'residence':p.rdep_default_residence,'country':p.rdep_default_country,'treaty':p.rdep_default_treaty,'net_salary':p.rdep_default_net_salary}
+        keys = ('amounts_confirmed family_confirmed family_count establishment fiscal_residence identification_override identification_type_override disability_condition disability_percent utilidades otros_gravados_iess otros_gravados_no_iess otros_exentos indemnizaciones_gravadas indemnizaciones_exentas decimo_tercero_adicional decimo_cuarto_adicional fondos_reserva_adicional gastos_vivienda gastos_salud gastos_educacion gastos_alimentacion gastos_vestimenta gastos_turismo ingresos_otros_empleadores iess_otros_empleadores retenciones_otros_empleadores retencion_adicional impuesto_asumido exoneracion_discapacidad exoneracion_tercera_edad rdep_galapagos rdep_special_condition rdep_country rdep_treaty rdep_substitute_type rdep_substitute_id rdep_net_salary rdep_salary_digno rdep_reclassify_no_iess rdep_reclassify_exempt rdep_tax_due rdep_tax_rebate rdep_tax_entered').split()
+        rows = 0
+        for e in p.employee_ids:
+            if e.source_missing:
+                append_safe(obs,[e.codigo_persona,e.identificacion,e.display_label,'Ausente en última importación: excluido del RDEP preliminar; conciliar.'])
+                continue
+            c=e.complement_ids[:1]
+            raw=e.raw_data or {}
+            values,issues=build_row(raw,{k:c[k] for k in keys} if c else {},defaults)
+            if not c: issues.append('No existe complemento tributario.')
+            if e.source_changed: issues.append('Origen modificado en reimportación: revisar.')
+            # Numeric amounts, literal text codes; no formulas from untrusted source.
+            append_safe(sheet,[str(v) if i in TEXT_COLUMNS and v is not None else v for i,v in enumerate(values,1)])
+            for j in TEXT_COLUMNS: sheet.cell(sheet.max_row,j).number_format='@'
+            for j in MONEY_COLUMNS: sheet.cell(sheet.max_row,j).number_format='#,##0.00'
+            for issue in issues: append_safe(obs,[e.codigo_persona,e.identificacion,e.display_label,issue])
+            rows+=1
+        append_safe(control,['Registros exportados',rows])
+        append_safe(control,['Registros ausentes excluidos',len(p.employee_ids)-rows])
+        format_sheet(sheet,{i:(28 if i in MONEY_COLUMNS else 24) for i in range(1,45)})
+        sheet.row_dimensions[1].height=130
+        sheet.freeze_panes='H2'
+        for i in range(1,45):
+            cell=sheet.cell(1,i)
+            # distinguish tax columns and preliminary derived values.
+            if i in (26,38,39,40,41): cell.fill=PatternFill('solid',fgColor='714B67')
+        format_sheet(obs,{1:20,2:22,3:42,4:100})
+        format_sheet(control,{1:30,2:100})
+        out=io.BytesIO(); wb.save(out)
+        self.write({'file':base64.b64encode(out.getvalue()),'filename':'RDEP_PRELIMINAR_%s_%s.xlsx'%(p.source_company_code,p.year)})
+        return {'type':'ir.actions.act_url','url':'/web/content?'+urlencode({'model':self._name,'id':self.id,'field':'file','filename_field':'filename','download':'true'}),'target':'self'}

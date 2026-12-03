@@ -186,7 +186,7 @@ class RdepComplement(models.Model):
     def write(self, vals):
         if 'employee_id' in vals:
             raise UserError('No se puede cambiar el trabajador del complemento.')
-        if set(vals) - {'state','amounts_confirmed'} and not self.env.su:
+        if set(vals) - {'state','amounts_confirmed','rdep_tax_entered'} and not self.env.su:
             vals = dict(vals,state='draft',amounts_confirmed=False)
         return super().write(vals)
 
