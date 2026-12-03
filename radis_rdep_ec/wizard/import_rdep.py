@@ -56,7 +56,7 @@ class RdepImport(models.TransientModel):
             elif row.raw_data != data or row.source_missing:
                 vals['source_changed'] = True
                 row.write(vals)
-                row.complement_ids.write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False})
+                row.complement_ids.write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False,'benefit_dec3_reviewed':False,'benefit_dec4_reviewed':False,'benefit_reserve_reviewed':False})
                 changed += 1
             else:
                 row.write({'imported_at':now})
@@ -67,7 +67,7 @@ class RdepImport(models.TransientModel):
         missing = len(absent)
         newly_absent = absent.filtered(lambda e:not e.source_missing)
         newly_absent.write({'source_missing':True,'source_changed':True})
-        newly_absent.mapped('complement_ids').write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False})
+        newly_absent.mapped('complement_ids').write({'state':'draft','amounts_confirmed':False,'family_confirmed':False,'utility_confirmed':False,'benefit_dec3_reviewed':False,'benefit_dec4_reviewed':False,'benefit_reserve_reviewed':False})
         all_rows = Employee.search([('period_id','=',period.id)])
         no_comp = all_rows.filtered(lambda e:not e.complement_ids)
         if no_comp:

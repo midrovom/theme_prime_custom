@@ -84,7 +84,7 @@ class RdepExportControl(models.TransientModel):
         obs = wb.create_sheet('Observaciones')
         append_safe(obs, ['Código RADIS','Identificación','Trabajador','Observación'])
         audit = wb.create_sheet('Conciliacion beneficios')
-        append_safe(audit,['Código RADIS','Identificación','Trabajador','Registros discapacidad RADIS','Porcentaje discapacidad RADIS','Décimo tercero mensual','Provisión décimo tercero','Décimo tercero adicional','Décimo tercero en Excel','Utilidad calculada vigente (año de generación)','Utilidad registrada (año de pago)','Utilidad en Excel'])
+        append_safe(audit,['Código RADIS','Identificación','Trabajador','Registros discapacidad RADIS','Porcentaje discapacidad RADIS','Décimo tercero mensual','Provisión décimo tercero','Décimo tercero adicional','Décimo tercero en Excel','Décimo cuarto mensual','Provisión décimo cuarto','Décimo cuarto adicional','Décimo cuarto en Excel','Fondos reserva mensual','Fondos reserva acumulados','Fondos reserva adicional','Fondos reserva en Excel','13.º conciliado','Referencia pago 13.º','14.º conciliado','Referencia pago 14.º','Reserva conciliada','Referencia pago reserva','Utilidad calculada vigente (año de generación)','Utilidad registrada (año de pago)','Utilidad en Excel'])
         control = wb.create_sheet('Control')
         append_safe(control, ['Concepto','Valor'])
         for row in [
@@ -94,13 +94,13 @@ class RdepExportControl(models.TransientModel):
             ['Reparto del ejercicio','VIGENTE' if p.utility_valid else 'NO CALCULADO O DESACTUALIZADO; no se incluye como simulación'],
             ['Clasificación','Ingreso base como materia IESS, provisional; revisar reclasificaciones.'],
             ['Utilidades','SIMULACIÓN: si no existe utilidad registrada, muestra reparto vigente de este período (año de generación), no acredita pago.' if simulation else 'Solo importes registrados en complementos del año de pago; no el reparto simulado.'],
-            ['Provisiones','SIMULACIÓN: si décimo tercero registrado es cero y complementos sin confirmar, muestra provisión positiva como estimación, no pago.' if simulation else 'No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
+            ['Provisiones','SIMULACIÓN: suma provisiones positivas de 13.º, 14.º y reserva al valor mensualizado únicamente si no existe pago adicional ni confirmación del beneficio/complemento. No es pago.' if simulation else 'No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
             ['Impuesto','Impuesto causado y rebaja solo si se ingresan y confirman externamente.'],
             ['Ceros','Importes preliminares; consultar Observaciones para NULL de origen y complementos no confirmados.'],
             ['Códigos','Valores por defecto según ejemplo del usuario, no catálogo oficial verificado.'],
         ]: append_safe(control,row)
         defaults={'establishment':p.rdep_default_establishment,'residence':p.rdep_default_residence,'country':p.rdep_default_country,'treaty':p.rdep_default_treaty,'net_salary':p.rdep_default_net_salary}
-        keys = ('amounts_confirmed family_confirmed family_count establishment fiscal_residence identification_override identification_type_override disability_condition disability_percent utilidades otros_gravados_iess otros_gravados_no_iess otros_exentos indemnizaciones_gravadas indemnizaciones_exentas decimo_tercero_adicional decimo_cuarto_adicional fondos_reserva_adicional gastos_vivienda gastos_salud gastos_educacion gastos_alimentacion gastos_vestimenta gastos_turismo ingresos_otros_empleadores iess_otros_empleadores retenciones_otros_empleadores retencion_adicional impuesto_asumido exoneracion_discapacidad exoneracion_tercera_edad rdep_galapagos rdep_special_condition rdep_country rdep_treaty rdep_substitute_type rdep_substitute_id rdep_net_salary rdep_salary_digno rdep_reclassify_no_iess rdep_reclassify_exempt rdep_tax_due rdep_tax_rebate rdep_tax_entered').split()
+        keys = ('amounts_confirmed family_confirmed family_count establishment fiscal_residence identification_override identification_type_override disability_condition disability_percent utilidades otros_gravados_iess otros_gravados_no_iess otros_exentos indemnizaciones_gravadas indemnizaciones_exentas decimo_tercero_adicional decimo_cuarto_adicional fondos_reserva_adicional gastos_vivienda gastos_salud gastos_educacion gastos_alimentacion gastos_vestimenta gastos_turismo ingresos_otros_empleadores iess_otros_empleadores retenciones_otros_empleadores retencion_adicional impuesto_asumido exoneracion_discapacidad exoneracion_tercera_edad rdep_galapagos rdep_special_condition rdep_country rdep_treaty rdep_substitute_type rdep_substitute_id rdep_net_salary rdep_salary_digno rdep_reclassify_no_iess rdep_reclassify_exempt rdep_tax_due rdep_tax_rebate rdep_tax_entered benefit_dec3_reviewed benefit_dec4_reviewed benefit_reserve_reviewed').split()
         rows = 0
         for e in p.employee_ids:
             if e.source_missing:
@@ -110,8 +110,15 @@ class RdepExportControl(models.TransientModel):
             raw=e.raw_data or {}
             calculated = c.utility_total if c and p.utility_valid else None
             values,issues=build_row(raw,{k:c[k] for k in keys} if c else {},defaults,simulation=simulation,calculated_utility=calculated)
-            append_safe(audit,[e.codigo_persona,e.identificacion,e.display_label,raw.get('registros_discapacidad'),raw.get('porcentaje_discapacidad'),float(raw['decimo_tercero_mensual']) if raw.get('decimo_tercero_mensual') is not None else None,float(raw['provision_decimo_tercero']) if raw.get('provision_decimo_tercero') is not None else None,c.decimo_tercero_adicional if c else None,values[20],calculated,c.utilidades if c else None,values[17]])
-            for j in range(6,13): audit.cell(audit.max_row,j).number_format='#,##0.00'
+            def source_amount(key):
+                return float(raw[key]) if raw.get(key) is not None else None
+            append_safe(audit,[e.codigo_persona,e.identificacion,e.display_label,raw.get('registros_discapacidad'),raw.get('porcentaje_discapacidad'),
+                source_amount('decimo_tercero_mensual'),source_amount('provision_decimo_tercero'),c.decimo_tercero_adicional if c else None,values[20],
+                source_amount('decimo_cuarto_mensual'),source_amount('provision_decimo_cuarto'),c.decimo_cuarto_adicional if c else None,values[21],
+                source_amount('fondos_reserva_mensual'),source_amount('fondos_reserva_acumulados'),c.fondos_reserva_adicional if c else None,values[22],
+                c.benefit_dec3_reviewed if c else None,c.benefit_dec3_evidence if c else None,c.benefit_dec4_reviewed if c else None,c.benefit_dec4_evidence if c else None,c.benefit_reserve_reviewed if c else None,c.benefit_reserve_evidence if c else None,
+                calculated,c.utilidades if c else None,values[17]])
+            for j in list(range(6,18))+[24,25,26]: audit.cell(audit.max_row,j).number_format='#,##0.00'
             if not c: issues.append('No existe complemento tributario.')
             if e.source_changed: issues.append('Origen modificado en reimportación: revisar.')
             # Numeric amounts, literal text codes; no formulas from untrusted source.

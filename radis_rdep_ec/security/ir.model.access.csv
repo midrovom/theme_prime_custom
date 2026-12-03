@@ -7,3 +7,5 @@ access_rdep_log_user,rdep.log.user,model_radis_rdep_sync_log,group_rdep_user,1,0
 access_rdep_import_manager,rdep.import.manager,model_radis_rdep_import,group_rdep_manager,1,1,1,1
 
 access_rdep_export_user,rdep.export.user,model_radis_rdep_export_control,group_rdep_user,1,1,1,1
+
+access_rdep_benefit_register_manager,rdep.benefit.register.manager,model_radis_rdep_benefit_register,group_rdep_manager,1,1,1,1

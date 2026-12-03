@@ -131,20 +131,24 @@ def build_row(raw, c, defaults, simulation=False, calculated_utility=None):
         note('Existe reparto calculado, pero no utilidad percibida registrada en este ejercicio; usar simulación o trasladar al año de pago.')
     elif utilities and simulation and calculated_utility is not None:
         note('Se conserva utilidad registrada del año de pago; no se suma el reparto calculado.')
-    dec3=src('decimo_tercero_mensual')+val('decimo_tercero_adicional')
-    provision3=money(raw.get('provision_decimo_tercero'))
-    if dec3==ZERO and provision3>ZERO:
-        if simulation and not c.get('amounts_confirmed'):
-            dec3=provision3
-            note('SIMULACIÓN: décimo tercero estimado desde provisión, no pago acreditado; revisar período diciembre-noviembre y evitar duplicidades.')
-        else:
-            note('Décimo tercero sin pago registrado; existe provisión de '+str(provision3)+'. Confirmar pago acumulado y registrar adicional si procede.')
-    elif dec3==ZERO and money(raw.get('ingresos_base'))>ZERO:
-        note('Décimo tercero sin pago ni provisión positiva; revisar rubros y estado de roles.')
-    dec4=src('decimo_cuarto_mensual')+val('decimo_cuarto_adicional')
-    reserve=src('fondos_reserva_mensual')+val('fondos_reserva_adicional')
-    if any(money(raw.get(k)) for k in ('provision_decimo_tercero','provision_decimo_cuarto','fondos_reserva_acumulados')):
-        note('Existen provisiones no sumadas como pagos; conciliar beneficios efectivamente pagados/acreditados.')
+    def benefit(kind, label, monthly, provision, additional):
+        registered=src(monthly)+val(additional)
+        accrued=money(raw.get(provision))
+        if accrued>ZERO:
+            if not c.get('benefit_'+kind+'_reviewed') and not c.get('amounts_confirmed') and val(additional)==ZERO:
+                if simulation:
+                    registered+=accrued
+                    note('SIMULACIÓN: '+label+' incluye provisión de '+str(accrued)+' además de lo mensualizado; no es pago acreditado. Conciliar período y duplicidades.')
+                else:
+                    note(label+': existe provisión de '+str(accrued)+' sin pago adicional registrado; revisar.')
+            elif val(additional)!=ZERO and not c.get('benefit_'+kind+'_reviewed'):
+                note(label+': se conserva pago adicional existente sin sumar provisión; conciliar si queda saldo.')
+        if registered==ZERO and kind=='dec3' and accrued<=ZERO and money(raw.get('ingresos_base'))>ZERO:
+            note('Décimo tercero sin pago ni provisión positiva; revisar rubros y estado de roles.')
+        return registered
+    dec3=benefit('dec3','Décimo tercero','decimo_tercero_mensual','provision_decimo_tercero','decimo_tercero_adicional')
+    dec4=benefit('dec4','Décimo cuarto','decimo_cuarto_mensual','provision_decimo_cuarto','decimo_cuarto_adicional')
+    reserve=benefit('reserve','Fondos de reserva','fondos_reserva_mensual','fondos_reserva_acumulados','fondos_reserva_adicional')
     exempt=y+val('otros_exentos')+val('indemnizaciones_exentas')
     employer=iess_income+no_iess+utilities+assumed
     iess=src('aporte_personal_iess'); iess_other=val('iess_otros_empleadores')
