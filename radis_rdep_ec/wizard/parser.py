@@ -22,6 +22,14 @@ def _convert(key, v):
         if key in REQUIRED:
             raise ImportErrorRdep(f'{key}: campo obligatorio')
         return None
+    # Excel puede convertir el identificador de esquema 1.0 a un número 1.
+    # Normalizar exclusivamente esta versión conocida; no modificar documentos.
+    if key == 'version_esquema':
+        if isinstance(v, str) and v.strip() in ('1', '1.0'):
+            return '1.0'
+        if type(v) in (int, float) and v == 1:
+            return '1.0'
+        raise ImportErrorRdep('version_esquema: versión no soportada; se espera 1.0')
     if key in TEXT_IDS and not isinstance(v,str):
         # El codigo interno es entero; los documentos deben conservar ceros iniciales.
         if key != 'codigo_persona':
