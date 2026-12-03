@@ -12,7 +12,7 @@ from odoo.http import request
 from odoo.tools import file_open
 from odoo.addons.catastro_pwa_retail_seller_guard.controllers.retail_security import RetailSellerGuardController
 
-VERSION = '18.0.1.0.3'
+VERSION = '18.0.1.0.4'
 
 
 class _ProductInfoText(HTMLParser):
@@ -202,12 +202,41 @@ class PwaSessionGuard(RetailSellerGuardController):
             if brand:
                 break
 
+        # Atributos reales de la variante, sin incluir los valores de otras
+        # variantes como si fueran propios del producto seleccionado.
         attributes = []
+        selected = {}
         if 'product_template_attribute_value_ids' in product._fields:
-            for item in product.product_template_attribute_value_ids[:35]:
+            for item in product.product_template_attribute_value_ids:
+                attribute = item.attribute_id
+                if attribute and item.name:
+                    selected[attribute.id] = item.name
+
+        if 'attribute_line_ids' in template._fields:
+            for line in template.attribute_line_ids:
+                attribute = line.attribute_id
+                if not attribute:
+                    continue
+                value = selected.get(attribute.id)
+                if not value:
+                    values = line.value_ids.mapped('name') if 'value_ids' in line._fields else []
+                    values = [v for v in values if v]
+                    if len(values) == 1:
+                        value = values[0]
+                    elif len(values) > 1:
+                        # No afirmar que un valor opcional es el de esta variante.
+                        value = 'Opciones disponibles: ' + ' · '.join(values[:15])
+                if value:
+                    attributes.append({'name': attribute.display_name or '', 'value': value})
+                if len(attributes) >= 35:
+                    break
+        else:
+            # Compatibilidad con instalaciones donde la línea no está expuesta.
+            for item in product.product_template_attribute_value_ids[:35] if 'product_template_attribute_value_ids' in product._fields else []:
                 attributes.append({'name': item.attribute_id.display_name or '',
                                    'value': item.name or ''})
 
+        # Solo categorías públicas de eCommerce. Nunca usar categ_id.
         website_categories = []
         for field_name in ('public_categ_ids', 'website_public_categ_ids'):
             if field_name in template._fields:
@@ -224,8 +253,7 @@ class PwaSessionGuard(RetailSellerGuardController):
             'id': product.id,
             'name': product.display_name,
             'sku': product.default_code or '',
-            'category': product.categ_id.display_name or '',
-            'uom': product.uom_id.display_name or '',
+            'category': ' · '.join(website_categories),
             'brand': brand,
             'website_description': website_description,
             'sales_description': sales_description,

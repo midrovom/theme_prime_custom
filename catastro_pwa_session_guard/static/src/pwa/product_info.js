@@ -45,14 +45,13 @@
       addEl(facts, 'dd', '', value);
     };
     fact('Referencia interna', info?.sku);
-    fact('Categoría', info?.category);
+    fact('Categorías web', Array.isArray(info?.website_categories) && info.website_categories.length ? info.website_categories.join(' · ') : info?.category);
     fact('Marca', info?.brand);
-    fact('Unidad', info?.uom);
     if (!facts.children.length) facts.remove();
 
     if (Array.isArray(info?.attributes) && info.attributes.length) {
       const box = addEl(panel, 'div', 'pwa-info-section');
-      addEl(box, 'h4', '', 'Características');
+      addEl(box, 'h4', '', 'Atributos del producto');
       const list = addEl(box, 'dl', 'pwa-info-attributes');
       for (const item of info.attributes.slice(0, 35)) {
         if (!item?.name || !item?.value) continue;
@@ -63,9 +62,6 @@
     section(panel, 'Descripción del sitio web', info?.website_description);
     section(panel, 'Descripción comercial', info?.sales_description);
     section(panel, 'Información de la variante', info?.variant_description);
-    if (Array.isArray(info?.website_categories) && info.website_categories.length) {
-      section(panel, 'Categorías del sitio web', info.website_categories.join(' · '));
-    }
     if (Array.isArray(info?.tags) && info.tags.length) {
       section(panel, 'Etiquetas', info.tags.join(' · '));
     }

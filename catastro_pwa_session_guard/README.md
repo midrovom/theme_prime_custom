@@ -1,3 +1,25 @@
+# Actualización 18.0.1.0.4 — Categorías web y atributos
+
+Partiendo exactamente del ZIP 18.0.1.0.3 facilitado, se modifican exclusivamente la respuesta de la ficha de producto y su visualización. No se modifica el JavaScript principal de la PWA, el almacenamiento offline, los permisos ni la sincronización.
+
+- La categoría de la ficha procede **solo** de `product.template.public_categ_ids` (o `website_public_categ_ids` si así está disponible); nunca de `categ_id`.
+- Se retira la unidad de medida del JSON y de la ficha.
+- Se presentan los atributos de la variante seleccionada. Para atributos del template con varios valores no seleccionados se indica expresamente **Opciones disponibles**, para evitar confundirlos con la variante actual.
+- Se mantiene la lectura sin `sudo` y la comprobación de producto y cliente.
+- La categoría web se presenta una sola vez, bajo «Categorías web».
+
+## Instalación
+
+1. Hacer copia de seguridad de Odoo y addons. No borrar datos del navegador ni IndexedDB.
+2. Reemplazar la carpeta `catastro_pwa_session_guard` por la de este ZIP.
+3. Reiniciar los procesos de Odoo y actualizar el módulo `catastro_pwa_session_guard` a 18.0.1.0.4.
+4. Abrir `/catastro/app?ficha=18.0.1.0.4` con conexión, actualizar la página y abrir la foto de un producto.
+5. Comprobar productos con varias categorías web, sin categorías web, con atributos de variante y con atributos sin generación de variantes.
+
+**Alcance:** este ZIP contiene un módulo complementario y necesita los módulos base definidos en `__manifest__.py`. No es un reemplazo de esos módulos. La prueba en un servidor Odoo real sigue pendiente.
+
+---
+
 # Catastro PWA - Sesiones privadas + Ficha informativa de productos
 
 Versión: 18.0.1.0.3
