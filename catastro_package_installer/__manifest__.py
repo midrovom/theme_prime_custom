@@ -7,6 +7,7 @@
     "license": "LGPL-3",
     "depends": [
         "conedera_odoo_census",
+        'catastro_custom_icon',
         "conedera_odoo_census_mobile",
         "catastro_pwa_loyalty_bridge",
         "catastro_pwa_loyalty_warehouse",
