@@ -16,7 +16,7 @@
         "catastro_pwa_retail_seller_guard",
         "catastro_pwa_session_guard",
         "catastro_pwa_warehouse_line_fix",
-        "commission_analysis",
+        "catastro_erp_excel_policies",
     ],
     "data": [],
     "application": True,
