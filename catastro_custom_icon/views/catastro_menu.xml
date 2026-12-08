@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<odoo>
+    <record id="conedera_odoo_census.menu_census_root" model="ir.ui.menu" forcecreate="0">
+        <field name="web_icon">catastro_custom_icon,static/description/icon.png</field>
+    </record>
+</odoo>
