@@ -1,4 +1,4 @@
-const APP_VERSION = "18.0.1.5.30";
+const APP_VERSION = "18.0.1.5.31";
 const DB_NAME = "conedera-field-app";
 const STORE_META = "meta";
 const STORE_PARTNERS = "partners";
@@ -619,12 +619,18 @@ function quoteListPrice(product){
   if (product.price === null || product.price === undefined) return 'Precio por consultar en Odoo';
   return `Precio lista: ${esc(product.currency||'')} ${money(product.price)}`;
 }
+function quoteVisibleStock(product) {
+  if (Number(product.stock_qty)>0) return true;
+  // Perfil de campo: conservar filtro por stock de bodega seleccionada.
+  if (!isRetailMode()) return false;
+  return Number(product.stock_other_qty)>0 || product.stock_elsewhere===true;
+}
 function availableQuoteProducts(term) {
   const user=state.meta?.user;
   if (!user) return [];
   if (!state.quoteWarehouseId) return [];
   const q=String(term||"").trim().toLowerCase();
-  return state.quoteProducts.filter(p=>Number(p.stock_qty)>0 && ['available','physical'].includes(p.stock_kind) &&Number(p.user_id)===Number(user.id) && Number(p.company_id)===Number(user.company_id)
+  return state.quoteProducts.filter(p=>quoteVisibleStock(p) && ['available','physical'].includes(p.stock_kind) &&Number(p.user_id)===Number(user.id) && Number(p.company_id)===Number(user.company_id)
     && Number(p.partner_id)===Number(state.quotePartnerId) && Number(p.warehouse_id||0)===Number(state.quoteWarehouseId||0) && Number(p.pricelist_id||0)===Number(state.quotePricelistId||0)
     && [p.name,p.code].some(x=>String(x||"").toLowerCase().includes(q))).slice(0,40);
 }
@@ -673,7 +679,7 @@ function quoteCartDockMarkup() {
 }
 function renderQuoteResults() {
   const box=document.querySelector('#quote-search-results'); if (!box) return;
-  const eligible=state.quoteResults.filter(p=>Number(p.stock_qty)>0 && ['available','physical'].includes(p.stock_kind)
+  const eligible=state.quoteResults.filter(p=>quoteVisibleStock(p) && ['available','physical'].includes(p.stock_kind)
     && Number(p.warehouse_id)===Number(state.quoteWarehouseId));
   const counts=new Map();
   for(const p of eligible) if(p.category_name) {
@@ -691,6 +697,9 @@ function renderQuoteResults() {
     const added=state.quoteLines.find(l=>Number(l.id)===Number(p.id));
     const eligibleOffers=state.quotePromoOffers[p.id]||[];
     const chosenOffer=added && eligibleOffers.find(offer=>Number(offer.id)===Number(added.promo_reward_id));
+    const noSelectedStock=Number(p.stock_qty)<=0;
+    const otherStockNote=isRetailMode() && noSelectedStock && quoteVisibleStock(p)
+      ?`<span class="shop-stock-elsewhere">Disponible en otras bodegas: ${money(p.stock_other_qty)} ${esc(p.uom||'')} · solo consulta</span>`:'';
     const giftBadge=added && chosenOffer
       ?`<span class="shop-promo-gift" aria-label="Promoción aplicada">🎁 ${esc(chosenOffer.name)} · ${money(added.promo_offered_percent??chosenOffer.discount)}% de descuento</span>`
       :eligibleOffers.length?`<span class="shop-promo-gift" aria-label="Promoción disponible">🎁 Promoción disponible</span>`:'';
@@ -743,7 +752,7 @@ function renderQuoteResults() {
       <div class="shop-product-top">
         <button type="button" class="quote-thumb shop-photo" data-action="quote-image" data-id="${p.id}" title="Ampliar fotografía" aria-label="Ampliar fotografía de ${esc(p.name)}" ${p.has_image?'':'disabled'}>${quoteImage(p)}</button>
         <div class="shop-product-summary"><div class="shop-product-kickers">${p.category_name?`<span class="shop-category">${esc(p.category_name)}</span>`:''}${p.code?`<span class="shop-sku">${esc(p.code)}</span>`:''}</div>
-          <h3>${esc(p.name)}</h3><span class="shop-stock">● Disponible: ${money(p.stock_qty)} ${esc(p.uom||'')}</span>${giftBadge}</div>
+          <h3>${esc(p.name)}</h3><span class="shop-stock">${noSelectedStock?'Sin stock en bodega seleccionada':'● Disponible'}: ${money(p.stock_qty)} ${esc(p.uom||'')}</span>${otherStockNote}${giftBadge}</div>
       </div>
       <div class="shop-price ${offer?'shop-price-promoted':''}"><span>${selected?esc(selected.name):(!chosenId?'Precio de lista':esc((state.meta?.capabilities?.quote_payment_options||[]).find(x=>Number(x.id)===chosenId)?.name||'Forma de pago'))} · impuestos incluidos</span><strong>${displayPrice}</strong>${originalMarkup}</div>
       ${alternatives}
@@ -754,7 +763,7 @@ function renderQuoteResults() {
       <p class="shop-price-footnote">${priceFootnote}</p>
       <div class="shop-product-actions">
         <label class="shop-qty">Cantidad<input type="number" data-quote-search-qty="${p.id}" step="any" min="0.001" max="100000" inputmode="decimal" value="${esc(added?.qty??1)}" aria-label="Cantidad de ${esc(p.name)}"/></label>
-        <button type="button" class="btn ${added?'btn-secondary shop-added-btn':'btn-primary'} shop-add" data-action="quote-toggle-product" data-id="${p.id}" aria-pressed="${!!added}">${added?'✓ Agregado · quitar':'＋ Añadir'}</button>
+        <button type="button" class="btn ${added?'btn-secondary shop-added-btn':'btn-primary'} shop-add" data-action="quote-toggle-product" data-id="${p.id}" aria-pressed="${!!added}" ${noSelectedStock&&!added?'disabled title="Sin stock en bodega seleccionada"':''}>${added?'✓ Agregado · quitar':noSelectedStock?'Sin stock para cotizar':'＋ Añadir'}</button>
       </div>
     </article>`;
   }).join('');
@@ -1125,7 +1134,7 @@ async function searchQuoteProducts(value) {
     const tagged=result.map(p=>({...p,stock_locations:[],stock_warehouses:[],key:`${user.id}:${user.company_id}:${partnerId}:${warehouseId||0}:${pricelistId||0}:${p.id}`,
       user_id:user.id,company_id:user.company_id,partner_id:partnerId,warehouse_id:warehouseId||0,pricelist_id:pricelistId||0}));
     // Mostrar siempre los resultados del servidor aunque IndexedDB no acepte escrituras.
-    state.quoteResults=result.filter(p=>Number(p.stock_qty)>0 && Number(p.warehouse_id)===Number(warehouseId));
+    state.quoteResults=result.filter(p=>quoteVisibleStock(p) && Number(p.warehouse_id)===Number(warehouseId));
     state.quoteCategory='all';
     if (db) {
       try {

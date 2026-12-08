@@ -364,7 +364,7 @@ class ConederaFieldAppController(http.Controller):
                 "quote_update": request.env["sale.order"].check_access_rights("write", raise_exception=False),
                 "quote_negotiable_price_supported": "negotiable_price" in request.env["sale.order.line"]._fields,
                 "quote_can_negotiate": self._quote_can_negotiate(),
-                "pwa_server_version": "18.0.1.5.30",
+                "pwa_server_version": "18.0.1.5.31",
                 "census_role": census_role,
                 "quote_retail_role": retail_role,
                 "quote_retail_enabled": (request.env.user.has_group("conedera_odoo_census_mobile.group_quote_retail")
@@ -768,6 +768,8 @@ class ConederaFieldAppController(http.Controller):
         result = []
         stock_map = self._quote_stock_map(products, warehouse)
         stock_locations, stock_warehouses = self._quote_stock_visibility_maps(products)
+        retail_stock_visibility = request.env.user.has_group(
+            "conedera_odoo_census_mobile.group_quote_retail")
         # La compañía, la posición fiscal y las formas de pago se consultan
         # una vez por lote (hasta 60 tarjetas). No se utiliza sudo para
         # consultar productos, compañías o formas de pago no permitidas.
@@ -782,7 +784,18 @@ class ConederaFieldAppController(http.Controller):
             if not math.isfinite(qty) or qty <= 0 or qty > 100000:
                 raise ValidationError("Cantidad inválida para calcular precios.")
             onhand = stock_map[product.id]
-            if only_in_stock and float_compare(onhand, 0, precision_rounding=min(product.uom_id.rounding or 0.000001, 0.000001)) <= 0:
+            # Solo Tienda amplía la visibilidad a otras bodegas de la compañía.
+            # Campo mantiene el filtro original sobre la bodega seleccionada.
+            other_stock = (sum(
+                max(0.0, float(row["quantity"]))
+                for row in stock_warehouses.get(product.id, [])
+                if row["id"] != warehouse.id
+            ) if retail_stock_visibility else 0.0)
+            visible_qty = max(onhand, other_stock) if retail_stock_visibility else onhand
+            if only_in_stock and float_compare(
+                visible_qty, 0,
+                precision_rounding=min(product.uom_id.rounding or 0.000001, 0.000001)
+            ) <= 0:
                 continue
             # Motor nativo de listas, considerando cliente y cantidad.
             price = pricelist._get_product_price(product, qty, partner=partner, uom=product.uom_id)
@@ -797,7 +810,9 @@ class ConederaFieldAppController(http.Controller):
                 "uom": product.uom_id.name, "price": float(price),
                 "currency": pricelist.currency_id.symbol or pricelist.currency_id.name,
                 "pricelist": pricelist.display_name, "qty_priced": qty,
-                "stock_qty": onhand, "stock_kind": "physical", "stock_label": warehouse.display_name,
+                "stock_qty": onhand, "stock_other_qty": other_stock,
+                "stock_elsewhere": retail_stock_visibility and other_stock > 0,
+                "stock_kind": "physical", "stock_label": warehouse.display_name,
                 "stock_locations": stock_locations.get(product.id, []),
                 "stock_warehouses": stock_warehouses.get(product.id, []),
                 "stock_location_scope": ("company" if request.env.user.has_group(
@@ -826,7 +841,7 @@ class ConederaFieldAppController(http.Controller):
         return Product.search(domain, order="name, id", limit=250 if product_ids is None else 120)
 
     def _quote_recent_products(self, partner, warehouse, pricelist_id):
-        """40 productos recientes con existencia en ESTA bodega; búsqueda normal sin límite."""
+        """40 productos recientes; otras bodegas solo para perfil Tienda."""
         Line = request.env["sale.order.line"]
         if not Line.check_access_rights("read", raise_exception=False):
             return []
@@ -872,7 +887,7 @@ class ConederaFieldAppController(http.Controller):
             recent = self._quote_recent_products(partner, warehouse, pricelist_id)
             if len(recent) >= 40:
                 return recent[:40]
-            # Completar con productos disponibles en la bodega; evitar duplicar
+            # Completar con productos disponibles en bodegas visibles; evitar duplicar
             # los recientes. No cargar el catálogo completo al abrir la PWA.
             used_ids = {row["id"] for row in recent}
             ordinary = self._quote_find_products(term="")
