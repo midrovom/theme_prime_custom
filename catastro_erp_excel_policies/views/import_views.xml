@@ -26,6 +26,19 @@
                         <field name="restrict_users"/>
                         <field name="allowed_user_ids" widget="many2many_tags" invisible="not restrict_users"/>
                     </group>
+                    <group string="Bodegas para todas las políticas importadas" invisible="import_kind == 'pricelist'">
+                        <field name="apply_warehouse_scope"/>
+                        <field name="warehouse_ids" widget="many2many_tags"
+                               domain="[('company_id', '=', company_id)]"
+                               options="{'no_create': True}"
+                               invisible="not apply_warehouse_scope"
+                               required="apply_warehouse_scope"/>
+                        <div colspan="2" class="text-muted">
+                            Opcional: asigne una vez las bodegas para todo el Excel.
+                            Si no activa esta opción, se conservan las bodegas existentes.
+                            Requiere el módulo de Loyalty por bodega compatible.
+                        </div>
+                    </group>
                     <group string="Archivo Excel">
                         <field name="file_data" filename="filename" widget="binary"/>
                         <field name="filename" invisible="1"/>

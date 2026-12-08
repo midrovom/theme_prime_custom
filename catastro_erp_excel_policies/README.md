@@ -42,3 +42,26 @@ Este módulo **no reemplaza ni modifica** los addons base de Odoo, Catastro, Loy
 - No convierte tarjetas regalo, recompensas de monto fijo o productos gratuitos. Su objetivo es la política plana porcentual por SKU del ERP.
 - Los programas nativos Loyalty pueden representar descuentos con líneas de recompensa; las personalizaciones previas de Catastro gestionan el tratamiento por producto. Verifique cotización, Radis, impuestos y XML SRI antes de producción.
 - No se incluyen aquí cambios a `conedera_odoo_census_mobile`, `stock_api_assing` ni puentes Radis.
+
+
+## 18.0.1.0.1: asignación masiva de bodegas (opcional)
+
+El asistente incorpora **Asignar bodegas a todas las reglas importadas** y
+**Bodegas aplicables al lote** para políticas completas, reglas y recompensas.
+No cambia las políticas anteriores ni los datos de bodegas cuando la opción
+está desmarcada. La validación del Excel sigue siendo obligatoria y también
+incluye la selección de bodegas en su firma para evitar aplicar una selección
+diferente de la que se validó.
+
+La asignación opera sobre los campos Many2many/Many2one de `stock.warehouse`
+que proporciona el complemento de Loyalty por bodega instalado. Si ninguno
+de los campos compatibles existe, la importación con asignación masiva falla
+con un mensaje explícito, sin modificar políticas. No se añade una relación
+paralela que pudiera no ser respetada por la lógica de descuentos.
+
+**Compatibilidad pendiente:** si el módulo externo utiliza nombres de campo
+diferentes de `warehouse_ids`, `warehouse_id`, `allowed_warehouse_ids`,
+`applicable_warehouse_ids`, `catastro_warehouse_ids`,
+`catastro_allowed_warehouse_ids` o `catastro_warehouse_id`, será necesario
+adaptar esta lista al modelo real. La presencia del campo no verifica por sí
+sola toda la lógica de aplicación de descuentos del complemento externo.

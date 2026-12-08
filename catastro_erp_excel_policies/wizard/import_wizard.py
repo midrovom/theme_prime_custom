@@ -117,6 +117,13 @@ class CatastroERPExcelImportWizard(models.TransientModel):
     restrict_users = fields.Boolean(string='Solo usuarios autorizados')
     allowed_user_ids = fields.Many2many('res.users', string='Usuarios autorizados',
                                        domain=[('share', '=', False)])
+    apply_warehouse_scope = fields.Boolean(
+        string='Asignar bodegas a todas las reglas importadas', default=False,
+        help='Opcional. Si no se marca, la asignación de bodegas existente no cambia.')
+    warehouse_ids = fields.Many2many(
+        'stock.warehouse', 'catastro_erp_excel_import_warehouse_rel',
+        'wizard_id', 'warehouse_id', string='Bodegas aplicables al lote',
+        help='Las bodegas elegidas se aplican a todas las políticas o reglas de este lote.')
     update_mode = fields.Selection([
         ('append', 'Añadir/actualizar sin quitar productos anteriores'),
         ('replace', 'Reemplazar productos gestionados desde Excel'),
@@ -145,6 +152,67 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         if not (self.env.user.has_group('sales_team.group_sale_manager')
                 or self.env.user.has_group('base.group_system')):
             raise AccessError('Solo Gerentes de Ventas o administradores pueden importar políticas ERP.')
+
+    # El campo de restricción lo proporciona el módulo de Loyalty por bodega.
+    # No se crea un campo paralelo que la PWA pudiera ignorar.
+    _WAREHOUSE_FIELD_NAMES = (
+        'catastro_warehouse_ids', 'catastro_allowed_warehouse_ids',
+        'allowed_warehouse_ids', 'applicable_warehouse_ids',
+        'warehouse_ids', 'warehouse_id', 'catastro_warehouse_id',
+    )
+
+    def _warehouse_target_field(self, recordset):
+        for name in self._WAREHOUSE_FIELD_NAMES:
+            field = recordset._fields.get(name)
+            if field and field.type in ('many2many', 'many2one') and field.comodel_name == 'stock.warehouse':
+                return name, field.type
+        return None
+
+    def _warehouse_scope_targets(self):
+        if self.import_kind == 'policy':
+            names = ('loyalty.program', 'loyalty.rule', 'loyalty.reward')
+        elif self.import_kind == 'rule':
+            names = ('loyalty.rule',)
+        elif self.import_kind == 'reward':
+            names = ('loyalty.reward',)
+        else:
+            names = ()
+        return [(model, self._warehouse_target_field(self.env[model]))
+                for model in names if self._warehouse_target_field(self.env[model])]
+
+    def _check_warehouse_scope(self):
+        if not self.apply_warehouse_scope:
+            return
+        if self.import_kind == 'pricelist':
+            raise ValidationError('La asignación masiva de bodegas aplica a políticas y reglas Loyalty, no a listas de precios.')
+        if not self.warehouse_ids:
+            raise ValidationError('Seleccione al menos una bodega para aplicar al lote.')
+        bad = self.warehouse_ids.filtered(lambda wh: wh.company_id != self.company_id)
+        if bad:
+            raise ValidationError('Las bodegas seleccionadas deben pertenecer a la empresa de la importación: %s.' % ', '.join(bad.mapped('display_name')))
+        targets = self._warehouse_scope_targets()
+        if not targets:
+            raise ValidationError(
+                'No se encontró el campo de bodegas del complemento Loyalty por bodega. '
+                'Instale o actualice ese complemento antes de realizar la asignación masiva. '
+                'Puede importar sin marcar esta opción para conservar el funcionamiento anterior.')
+        if len(self.warehouse_ids) > 1 and any(field[1] == 'many2one' for _, field in targets):
+            raise ValidationError('El módulo de bodegas solo permite una bodega por regla. Seleccione una o actualice el complemento.')
+
+    def _assign_warehouse_scope(self, *records):
+        if not self.apply_warehouse_scope:
+            return
+        for recordset in records:
+            if not recordset:
+                continue
+            info = self._warehouse_target_field(recordset)
+            if not info:
+                continue
+            name, field_type = info
+            if field_type == 'many2many':
+                recordset.write({name: [(6, 0, self.warehouse_ids.ids)]})
+            else:
+                recordset.write({name: self.warehouse_ids.id})
 
     def _get_payload(self):
         self.ensure_one()
@@ -191,6 +259,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         return rows
 
     def _check_context(self, rows):
+        self._check_warehouse_scope()
         if self.import_kind in ('rule', 'reward'):
             if not self.program_id:
                 raise ValidationError('Seleccione un programa Loyalty existente.')
@@ -266,7 +335,8 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                     self.rule_id.id, self.reward_id.id, self.campaign_name,
                     self.campaign_key, self.pricelist_id.id, self.new_pricelist,
                     self.pricelist_name, self.currency_id.id, self.restrict_users,
-                    tuple(sorted(self.allowed_user_ids.ids)), self.update_mode)
+                    tuple(sorted(self.allowed_user_ids.ids)), self.update_mode,
+                    self.apply_warehouse_scope, tuple(sorted(self.warehouse_ids.ids)))
         return sha256(payload + repr(controls).encode('utf-8')).hexdigest()
 
     def action_preview(self):
@@ -335,6 +405,8 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                                           'No se importará parcialmente.' % label)
                 created.rule_ids.write(rule_vals)
                 created.reward_ids.write(reward_vals)
+                program = created
+            self._assign_warehouse_scope(program, program.rule_ids, program.reward_ids)
         if self.update_mode == 'replace':
             (existing.filtered(lambda p: p.catastro_erp_batch_key not in current_keys)).write({'active': False})
         return 'Política %s: %d productos, %d programas por porcentaje.' % (
@@ -348,6 +420,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         if self.update_mode == 'append':
             ids.update(rule.product_ids.ids)
         rule.write({'product_ids': [(6, 0, list(ids))]})
+        self._assign_warehouse_scope(rule)
         return 'Regla %s: %s SKU importados.' % (rule.id, len(rows))
 
     def _import_reward(self, rows):
@@ -363,6 +436,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         reward.write({'reward_type': 'discount', 'discount_mode': 'percent',
                       'discount_applicability': 'specific', 'discount': percent,
                       'discount_product_ids': [(6, 0, list(ids))]})
+        self._assign_warehouse_scope(reward)
         return 'Recompensa %s: %d SKU, descuento %s %%.' % (reward.id, len(rows), percent)
 
     def _import_pricelist(self, rows):
