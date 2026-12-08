@@ -1,4 +1,4 @@
-const APP_VERSION = "18.0.1.5.33";
+const APP_VERSION = "18.0.1.5.34";
 const DB_NAME = "conedera-field-app";
 const STORE_META = "meta";
 const STORE_PARTNERS = "partners";
@@ -503,23 +503,76 @@ function whatsappPhone(raw){
   if(/^09\d{8}$/.test(phone))phone='593'+phone.slice(1);
   return /^\d{8,15}$/.test(phone)?phone:null;
 }
-async function shareQuotePdf(id,name){
-  if(!state.online){alert('Conéctese para descargar el PDF actualizado.');return;}
-  try {
-    const response=await fetch(quotePdfUrl(id),{credentials:'same-origin',cache:'no-store'});
+// El navegador exige que navigator.share() se invoque en el MISMO gesto del usuario.
+// Preparar el PDF antes de pulsar el botón evita perder la activación de Android.
+const quotePdfShare = {key:'',file:null,promise:null,error:''};
+function quotePdfShareKey(q){
+  const user=state.meta?.user||{};
+  return `${user.id||0}:${user.company_id||0}:${q.id}:${q.write_date||''}`;
+}
+function refreshQuotePdfShareUi(){
+  const q=state.quoteDetail;
+  if(!q||state.page!=='quote-detail')return;
+  const button=document.querySelector('[data-action="quote-share-pdf"]');
+  const note=document.querySelector('#quote-share-status');
+  if(!button)return;
+  const current=quotePdfShare.key===quotePdfShareKey(q);
+  const ready=current&&Boolean(quotePdfShare.file);
+  const error=current&&quotePdfShare.error;
+  button.disabled=!state.online||(!ready&&!error);
+  button.textContent=!state.online?'Sin conexión':ready?'Compartir PDF':error?'Reintentar preparar PDF':'Preparando PDF…';
+  if(note)note.textContent=error?'No se pudo preparar el PDF. Pulse «Reintentar preparar PDF» o use «Descargar PDF».':!state.online?'Conéctese para compartir el PDF actualizado.':ready?'PDF preparado. Pulse «Compartir PDF» y elija WhatsApp.':'Preparando el PDF oficial para compartir…';
+}
+function prepareQuotePdf(q){
+  if(!state.online||!q?.id)return Promise.resolve(null);
+  const key=quotePdfShareKey(q);
+  if(quotePdfShare.key===key){
+    if(quotePdfShare.file)return Promise.resolve(quotePdfShare.file);
+    if(quotePdfShare.promise)return quotePdfShare.promise;
+  }
+  quotePdfShare.key=key;
+  quotePdfShare.file=null;
+  quotePdfShare.error='';
+  const promise=(async()=>{
+    const response=await fetch(quotePdfUrl(q.id),{credentials:'same-origin',cache:'no-store'});
     if(!response.ok||!(response.headers.get('content-type')||'').toLowerCase().includes('application/pdf'))
       throw new Error('Odoo no pudo entregar el PDF. Revise la sesión y los permisos del reporte.');
     const blob=await response.blob();
-    const file=new File([blob],`Proforma_${String(name||id).replace(/[^a-zA-Z0-9_-]/g,'_')}.pdf`,{type:'application/pdf'});
-    if(window.isSecureContext&&navigator.share&&navigator.canShare?.({files:[file]})){
-      await navigator.share({files:[file],title:`Proforma ${name}`,text:`Proforma ${name}`});
-    }else{
-      const link=document.createElement('a');link.href=URL.createObjectURL(blob);link.download=file.name;
-      document.body.appendChild(link);link.click();link.remove();
-      setTimeout(()=>URL.revokeObjectURL(link.href),1000);
-      alert('Se descargó el PDF. Abra el chat de WhatsApp y adjunte este archivo manualmente. Para compartirlo directamente desde el teléfono, use HTTPS y un navegador compatible.');
-    }
-  }catch(err){if(err?.name!=='AbortError') alert(err.message||String(err));}
+    const file=new File([blob],`Proforma_${String(q.name||q.id).replace(/[^a-zA-Z0-9_-]/g,'_')}.pdf`,{type:'application/pdf'});
+    if(quotePdfShare.key===key){quotePdfShare.file=file;quotePdfShare.error='';}
+    return file;
+  })();
+  quotePdfShare.promise=promise;
+  refreshQuotePdfShareUi();
+  promise.catch(err=>{
+    if(quotePdfShare.key===key){quotePdfShare.error=err.message||String(err);}
+  }).finally(()=>{
+    if(quotePdfShare.key===key){quotePdfShare.promise=null;refreshQuotePdfShareUi();}
+  });
+  return promise;
+}
+function shareQuotePdf(q){
+  const file=quotePdfShare.key===quotePdfShareKey(q)?quotePdfShare.file:null;
+  if(!file){
+    // No intentar compartir después de un await: el gesto ya no sería válido.
+    void prepareQuotePdf(q).catch(err=>console.warn('No se pudo preparar el PDF',err));
+    return;
+  }
+  if(window.isSecureContext&&typeof navigator.share==='function'&&navigator.canShare?.({files:[file]})){
+    // Invocación sin await previo, directamente desde el evento click.
+    try{
+      const pending=navigator.share({files:[file],title:`Proforma ${q.name}`,text:`Proforma ${q.name}`});
+      Promise.resolve(pending).catch(err=>{
+        if(err?.name!=='AbortError')alert(err.message||String(err));
+      });
+    }catch(err){if(err?.name!=='AbortError')alert(err.message||String(err));}
+  }else{
+    const url=URL.createObjectURL(file);
+    const link=document.createElement('a');link.href=url;link.download=file.name;
+    document.body.appendChild(link);link.click();link.remove();
+    setTimeout(()=>URL.revokeObjectURL(url),30000);
+    alert('Este navegador no admite compartir archivos PDF directamente. Se descargó el PDF; ábralo en WhatsApp como documento adjunto.');
+  }
 }
 function selectedPartner() { return state.partners.find(p => p.id === state.selectedPartnerId) || null; }
 function visitsFor(partnerId) {
@@ -1062,13 +1115,15 @@ function renderQuoteDetail() {
     ${q.state==='draft'&&q.loyalty_enabled&&!state.meta?.capabilities?.quote_product_promotions_supported?`<div class="loyalty-tools"><h3>Promociones y recompensas Loyalty</h3><div class="field"><label>Código promocional</label><input id="quote-detail-coupon" placeholder="Cupón o código descuento"/></div><div class="row"><button type="button" class="btn btn-outline" data-action="quote-apply-code">Aplicar código</button><button type="button" class="btn btn-outline" data-action="quote-update-rewards">Consultar recompensas</button></div>${(q.loyalty_rewards||[]).length?`<div class="quote-rewards">${q.loyalty_rewards.map(r=>`<div class="quote-reward"><strong>${esc(r.name)}</strong>${r.multi_product?`<select data-loyalty-product="${r.id}">${(r.products||[]).map(pr=>`<option value="${pr.id}">${esc(pr.name)}</option>`).join('')}</select>`:''}<button type="button" class="btn btn-secondary" data-action="quote-apply-reward" data-id="${r.id}">Aplicar recompensa</button></div>`).join('')}</div>`:'<p class="small">No hay recompensas reclamables en este momento; los descuentos automáticos se reflejan en el detalle del pedido.</p>'}</div>`:''}
     ${quoteRadisMarkup(q)}
     <div class="quote-delivery"><h3>PDF y WhatsApp</h3><p class="small">Descargue el documento oficial de Odoo o comparta el PDF desde su teléfono. El número es opcional y no modifica el contacto Consumidor Final.</p>
-    <div class="quote-delivery-actions"><a class="btn btn-outline" href="${quotePdfUrl(q.id)}" target="_blank" rel="noopener" download>↓ Descargar PDF</a><button type="button" class="btn btn-primary" data-action="quote-share-pdf" ${state.online?'':'disabled'}>Compartir PDF</button></div>
+    <div class="quote-delivery-actions"><a class="btn btn-outline" href="${quotePdfUrl(q.id)}" target="_blank" rel="noopener" download>↓ Descargar PDF</a><button type="button" class="btn btn-primary" data-action="quote-share-pdf" disabled>Preparando PDF…</button></div><p id="quote-share-status" class="small" aria-live="polite"></p>
     <div class="field"><label for="quote-whatsapp-phone">Número de WhatsApp (con código de país)</label><input id="quote-whatsapp-phone" type="tel" inputmode="tel" autocomplete="tel" placeholder="Ej.: +593 99 123 4567"/></div>
     <button type="button" class="btn btn-outline" data-action="quote-open-whatsapp">Abrir chat de WhatsApp</button>
     <p class="small">${!window.isSecureContext?'Este sitio usa HTTP: el navegador no permite compartir archivos directamente. Descargue el PDF, abra WhatsApp y adjúntelo. Configure HTTPS en el servidor para habilitar compartir el PDF desde el dispositivo.':'«Compartir PDF» abre el selector de aplicaciones compatibles. La persona usuaria elige WhatsApp y confirma el envío; abrir un chat solo no adjunta archivos.'}</p></div>
     <div class="action-grid">${q.state==='draft'&&q.can_edit?`<button class="btn btn-primary" type="button" data-action="edit-quote-draft" data-id="${Number(q.id)}" ${state.online?'':'disabled'}>✎ Editar borrador</button>`:''}${state.meta?.capabilities?.quote_retail_role&&q.partner_id===state.meta?.capabilities?.quote_retail_partner?.id?`<button class="btn btn-secondary" type="button" data-action="retail-quote-duplicate" data-id="${Number(q.id)}" ${state.online?'':'disabled'}>Duplicar</button>`:''}<button class="btn btn-secondary" data-action="back-quote">← Volver</button></div></section>
     <aside class="quote-side"><section class="card"><div class="card-title">Registro</div><div class="card-sub">Referencia: ${esc(q.client_order_ref||"—")}<br>Visita: ${q.visit_id?"#"+Number(q.visit_id):"No asociada"}<br>Empresa: ${esc(q.company_name)}</div></section></aside></div>`;
   $app.innerHTML=shell(q.name,body,{nav:"quote-start"});
+  refreshQuotePdfShareUi();
+  if(state.online)void prepareQuotePdf(q).catch(err=>console.warn('No se pudo preparar el PDF',err));
 }
 async function openQuote(id) {
   if (!id) return;
@@ -1769,7 +1824,7 @@ $app.addEventListener("click", async (event) => {
     }
     return;
   }
-  if(action==='quote-share-pdf' && state.quoteDetail){await shareQuotePdf(state.quoteDetail.id,state.quoteDetail.name);return;}
+  if(action==='quote-share-pdf' && state.quoteDetail){shareQuotePdf(state.quoteDetail);return;}
   if(action==='quote-open-whatsapp' && state.quoteDetail){
     const phone=whatsappPhone(document.querySelector('#quote-whatsapp-phone')?.value);
     if(!phone){alert('Ingrese un número válido con código de país; para Ecuador también puede usar 09XXXXXXXX.');return;}

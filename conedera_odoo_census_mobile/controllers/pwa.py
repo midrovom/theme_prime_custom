@@ -364,7 +364,7 @@ class ConederaFieldAppController(http.Controller):
                 "quote_update": request.env["sale.order"].check_access_rights("write", raise_exception=False),
                 "quote_negotiable_price_supported": "negotiable_price" in request.env["sale.order.line"]._fields,
                 "quote_can_negotiate": self._quote_can_negotiate(),
-                "pwa_server_version": "18.0.1.5.33",
+                "pwa_server_version": "18.0.1.5.34",
                 "quote_retail_visible_warehouse_ids": (self._retail_visible_warehouse_ids() if retail_role else []),
                 "census_role": census_role,
                 "quote_retail_role": retail_role,
