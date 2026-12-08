@@ -12,7 +12,7 @@ from odoo.http import request
 from odoo.tools import file_open
 from odoo.addons.catastro_pwa_retail_seller_guard.controllers.retail_security import RetailSellerGuardController
 
-VERSION = '18.0.1.0.4'
+VERSION = '18.0.1.0.5'
 
 
 class _ProductInfoText(HTMLParser):
