@@ -1,0 +1,53 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- Scope to sale.order only; every other model uses the normal company logo. -->
+    <template id="catastro_quote_logo_layout_striped" inherit_id="web.external_layout_striped"
+              name="Catastro: logo por vendedor - striped">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_boxed" inherit_id="web.external_layout_boxed"
+              name="Catastro: logo por vendedor - boxed">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_bold" inherit_id="web.external_layout_bold"
+              name="Catastro: logo por vendedor - bold">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_standard" inherit_id="web.external_layout_standard"
+              name="Catastro: logo por vendedor - standard">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_folder" inherit_id="web.external_layout_folder"
+              name="Catastro: logo por vendedor - folder">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_wave" inherit_id="web.external_layout_wave"
+              name="Catastro: logo por vendedor - wave">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+    <template id="catastro_quote_logo_layout_bubble" inherit_id="web.external_layout_bubble"
+              name="Catastro: logo por vendedor - bubble">
+        <xpath expr="//img[@t-att-src=&quot;image_data_uri(company.logo)&quot;]" position="attributes">
+            <attribute name="t-if">(o and o._name == 'sale.order' and o.user_id.catastro_quote_logo) or company.logo</attribute>
+            <attribute name="t-att-src">image_data_uri(o.user_id.catastro_quote_logo if o and o._name == 'sale.order' and o.user_id.catastro_quote_logo else company.logo)</attribute>
+        </xpath>
+    </template>
+</odoo>

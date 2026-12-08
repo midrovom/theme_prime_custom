@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_users_form_catastro_quote_logo" model="ir.ui.view">
+        <field name="name">res.users.form.catastro.quote.logo</field>
+        <field name="model">res.users</field>
+        <field name="inherit_id" ref="base.view_users_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <group string="Marca para cotizaciones (Catastro PWA)" groups="base.group_system">
+                    <field name="catastro_quote_logo" widget="image" class="oe_avatar"
+                           options="{'preview_image': 'catastro_quote_logo'}"/>
+                    <div class="text-muted">El logo reemplaza el de la empresa al imprimir cotizaciones cuyo vendedor sea este usuario. Si está vacío, se utiliza el logo de la empresa. No cambia datos fiscales ni el logo general de Odoo.</div>
+                </group>
+            </xpath>
+        </field>
+    </record>
+</odoo>

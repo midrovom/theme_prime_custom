@@ -9,3 +9,5 @@ from . import quote_warehouse_access
 from . import radis_comment
 
 from . import retail_stock_warehouses
+
+from . import quote_user_logo

@@ -1,7 +1,7 @@
 {
     "name": "Catastro - App de Campo",
     "summary": "Catastro PWA, visitas y cotizaciones comerciales con sincronización offline",
-    "version": "18.0.1.5.34",
+    "version": "18.0.1.5.35",
     "category": "Sales",
     "author": "Conedera",
     "license": "LGPL-3",
@@ -23,6 +23,8 @@
         "views/quote_warehouse_access_views.xml",
         "views/retail_stock_warehouses_views.xml",
         "views/quote_report_product_images.xml",
+        "views/quote_user_logo_views.xml",
+        "views/quote_user_logo_report.xml",
     ],
     "application": False,
     "installable": True,
