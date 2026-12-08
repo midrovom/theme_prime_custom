@@ -65,3 +65,15 @@ diferentes de `warehouse_ids`, `warehouse_id`, `allowed_warehouse_ids`,
 `catastro_allowed_warehouse_ids` o `catastro_warehouse_id`, será necesario
 adaptar esta lista al modelo real. La presencia del campo no verifica por sí
 sola toda la lógica de aplicación de descuentos del complemento externo.
+
+
+## Bodegas predeterminadas por empresa (18.0.1.0.2)
+
+En **Ajustes > Usuarios y empresas > Empresas**, abra la empresa y configure
+**Bodegas predeterminadas para importar descuentos ERP** (solo administradores).
+Al abrir el asistente Loyalty se precargan y se activa la asignación masiva.
+Se puede cambiar la selección para ese Excel sin sobrescribir los valores guardados.
+Si no hay bodegas predeterminadas, la asignación masiva permanece desactivada
+y conserva el comportamiento original. La importación de listas de precios no cambia.
+La compatibilidad con la asignación por bodega del complemento Loyalty sigue
+siendo necesaria; si falta un campo compatible, la validación detendrá la importación.

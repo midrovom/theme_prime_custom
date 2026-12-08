@@ -96,3 +96,15 @@ class LoyaltyRewardERPPolicy(models.Model):
                         'default_program_id': self.program_id.id,
                         'default_company_id': self.company_id.id or self.env.company.id},
         }
+
+
+class CompanyERPPolicyWarehouseDefaults(models.Model):
+    _inherit = 'res.company'
+
+    catastro_erp_default_warehouse_ids = fields.Many2many(
+        'stock.warehouse', 'catastro_erp_company_default_warehouse_rel',
+        'company_id', 'warehouse_id',
+        string='Bodegas predeterminadas para importar descuentos ERP',
+        domain="[('company_id', '=', id)]",
+        help='Al abrir una importación Loyalty, se seleccionarán estas bodegas automáticamente. '
+             'Puede cambiarlas para un lote sin afectar esta configuración.')

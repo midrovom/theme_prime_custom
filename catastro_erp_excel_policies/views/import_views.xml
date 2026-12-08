@@ -34,7 +34,7 @@
                                invisible="not apply_warehouse_scope"
                                required="apply_warehouse_scope"/>
                         <div colspan="2" class="text-muted">
-                            Opcional: asigne una vez las bodegas para todo el Excel.
+                            Se cargan las bodegas predeterminadas de la empresa. Puede cambiarlas para este Excel.
                             Si no activa esta opción, se conservan las bodegas existentes.
                             Requiere el módulo de Loyalty por bodega compatible.
                         </div>
@@ -87,6 +87,23 @@
     <menuitem id="menu_catastro_erp_loyalty" name="Promociones Loyalty" parent="menu_catastro_erp_policy_root"
               action="loyalty.loyalty_program_discount_loyalty_action" sequence="30" groups="sales_team.group_sale_manager"/>
 
+    <record id="view_company_erp_excel_default_warehouses" model="ir.ui.view">
+        <field name="name">res.company.erp.excel.default.warehouses</field>
+        <field name="model">res.company</field>
+        <field name="inherit_id" ref="base.view_company_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//sheet" position="inside">
+                <group string="Importación ERP Excel: descuentos" groups="base.group_system">
+                    <field name="catastro_erp_default_warehouse_ids" widget="many2many_tags"
+                           domain="[('company_id', '=', id)]" options="{'no_create': True}"/>
+                    <div colspan="2" class="text-muted">
+                        Bodegas precargadas en cada importación Loyalty. Una selección distinta en el asistente
+                        no modifica estos valores. Si queda vacío, la asignación masiva inicia desactivada.
+                    </div>
+                </group>
+            </xpath>
+        </field>
+    </record>
     <record id="view_erp_pricelist_extend" model="ir.ui.view">
         <field name="name">product.pricelist.erp.import.form</field>
         <field name="model">product.pricelist</field>

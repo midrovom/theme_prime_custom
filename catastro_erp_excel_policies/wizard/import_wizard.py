@@ -135,6 +135,31 @@ class CatastroERPExcelImportWizard(models.TransientModel):
     preview_ok = fields.Boolean(readonly=True)
     imported_summary = fields.Text(readonly=True)
 
+    @api.model
+    def default_get(self, fields_list):
+        vals = super().default_get(fields_list)
+        company_id = vals.get('company_id') or self.env.context.get('default_company_id') or self.env.company.id
+        company = self.env['res.company'].browse(company_id).exists()
+        import_kind = vals.get('import_kind') or self.env.context.get('default_import_kind') or 'policy'
+        if company and import_kind != 'pricelist':
+            warehouses = company.catastro_erp_default_warehouse_ids.filtered(
+                lambda wh: wh.company_id == company)
+            if warehouses:
+                if 'warehouse_ids' in fields_list and 'warehouse_ids' not in vals:
+                    vals['warehouse_ids'] = [(6, 0, warehouses.ids)]
+                if 'apply_warehouse_scope' in fields_list and 'apply_warehouse_scope' not in vals:
+                    vals['apply_warehouse_scope'] = True
+        return vals
+
+    @api.onchange('company_id')
+    def _onchange_company_warehouse_defaults(self):
+        # La selección sigue siendo editable para cada lote; cambiar la empresa
+        # vuelve a cargar sus valores, evitando mezclar bodegas de compañías.
+        warehouses = self.company_id.catastro_erp_default_warehouse_ids.filtered(
+            lambda wh: wh.company_id == self.company_id)
+        self.warehouse_ids = [(6, 0, warehouses.ids)]
+        self.apply_warehouse_scope = bool(warehouses) and self.import_kind != 'pricelist'
+
     @api.onchange('program_id')
     def _onchange_program(self):
         if self.program_id:
