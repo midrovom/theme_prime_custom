@@ -95,7 +95,8 @@ class RdepExportControl(models.TransientModel):
             ['Clasificación','Ingreso base como materia IESS, provisional; revisar reclasificaciones.'],
             ['Utilidades','SIMULACIÓN: si no existe utilidad registrada, muestra reparto vigente de este período (año de generación), no acredita pago.' if simulation else 'Solo importes registrados en complementos del año de pago; no el reparto simulado.'],
             ['Provisiones','SIMULACIÓN: suma provisiones positivas de 13.º, 14.º y reserva al valor mensualizado únicamente si no existe pago adicional ni confirmación del beneficio/complemento. No es pago.' if simulation else 'No sumadas automáticamente; registrar pagos/acreditaciones adicionales.'],
-            ['Impuesto','Impuesto causado y rebaja solo si se ingresan y confirman externamente.'],
+            ['Impuesto','Simulación: IR causado con tabla anual si hay datos; normal: solo valores confirmados. Rebaja ordinaria requiere confirmación de gastos y cargas.'],
+            ['Tabla IR',p.tax_table_id.name or 'Sin tabla asignada'],
             ['Ceros','Importes preliminares; consultar Observaciones para NULL de origen y complementos no confirmados.'],
             ['Códigos','Valores por defecto según ejemplo del usuario, no catálogo oficial verificado.'],
         ]: append_safe(control,row)
@@ -110,6 +111,16 @@ class RdepExportControl(models.TransientModel):
             raw=e.raw_data or {}
             calculated = c.utility_total if c and p.utility_valid else None
             values,issues=build_row(raw,{k:c[k] for k in keys} if c else {},defaults,simulation=simulation,calculated_utility=calculated)
+            if simulation and p.tax_table_id and values[37] is not None:
+                from ..models.tax_logic import calculate_tax
+                values[38]=calculate_tax(values[37],p.tax_table_id._rows())
+                issues=[i for i in issues if 'columnas AM:AO sin valor' not in i]
+                issues.append('IR causado simulado con tabla anual; no acredita exoneraciones, residencia ni rebaja. Revisar casos especiales.')
+                if c and c._ordinary_rebate_ready():
+                    from ..models.tax_logic import calculate_rebate
+                    t=p.tax_table_id
+                    values[39]=calculate_rebate(values[38],sum(values[29:35]),c.family_count,t.basket,t.rebate_rate,t._multipliers())
+                    values[40]=values[38]-values[39]
             def source_amount(key):
                 return float(raw[key]) if raw.get(key) is not None else None
             append_safe(audit,[e.codigo_persona,e.identificacion,e.display_label,raw.get('registros_discapacidad'),raw.get('porcentaje_discapacidad'),

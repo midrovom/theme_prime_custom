@@ -9,3 +9,8 @@ access_rdep_import_manager,rdep.import.manager,model_radis_rdep_import,group_rde
 access_rdep_export_user,rdep.export.user,model_radis_rdep_export_control,group_rdep_user,1,1,1,1
 
 access_rdep_benefit_register_manager,rdep.benefit.register.manager,model_radis_rdep_benefit_register,group_rdep_manager,1,1,1,1
+access_tax_table_user,tax.table.user,model_radis_rdep_tax_table,group_rdep_user,1,0,0,0
+access_tax_table_manager,tax.table.manager,model_radis_rdep_tax_table,group_rdep_manager,1,1,1,1
+access_tax_bracket_user,tax.bracket.user,model_radis_rdep_tax_bracket,group_rdep_user,1,0,0,0
+access_tax_bracket_manager,tax.bracket.manager,model_radis_rdep_tax_bracket,group_rdep_manager,1,1,1,1
+access_declaration_manager,declaration.manager,model_radis_rdep_declaration,group_rdep_manager,1,1,0,0

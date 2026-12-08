@@ -1,0 +1,79 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<odoo noupdate="1">
+  <record id="tax_table_2026" model="radis.rdep.tax.table">
+    <field name="name">Ecuador IR 2026 — NAC-DGERCGC25-00000043</field>
+    <field name="year">2026</field>
+    <field name="resolution">NAC-DGERCGC25-00000043, RO 194, 30/12/2025</field>
+  <field name="basket">821.8</field><field name="rebate_rate">18</field><field name="basket_0">7</field><field name="basket_1">9</field><field name="basket_2">11</field><field name="basket_3">14</field><field name="basket_4">17</field><field name="basket_5">20</field><field name="state">valid</field></record>
+  <record id="tax_2026_bracket_0" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">0</field>
+    <field name="upper">12208</field>
+    <field name="fixed_tax">0</field>
+    <field name="rate">0</field>
+  </record>
+  <record id="tax_2026_bracket_1" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">12208</field>
+    <field name="upper">15549</field>
+    <field name="fixed_tax">0</field>
+    <field name="rate">5</field>
+  </record>
+  <record id="tax_2026_bracket_2" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">15549</field>
+    <field name="upper">20188</field>
+    <field name="fixed_tax">167</field>
+    <field name="rate">10</field>
+  </record>
+  <record id="tax_2026_bracket_3" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">20188</field>
+    <field name="upper">26700</field>
+    <field name="fixed_tax">631</field>
+    <field name="rate">12</field>
+  </record>
+  <record id="tax_2026_bracket_4" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">26700</field>
+    <field name="upper">35136</field>
+    <field name="fixed_tax">1412</field>
+    <field name="rate">15</field>
+  </record>
+  <record id="tax_2026_bracket_5" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">35136</field>
+    <field name="upper">46575</field>
+    <field name="fixed_tax">2678</field>
+    <field name="rate">20</field>
+  </record>
+  <record id="tax_2026_bracket_6" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">46575</field>
+    <field name="upper">62005</field>
+    <field name="fixed_tax">4965</field>
+    <field name="rate">25</field>
+  </record>
+  <record id="tax_2026_bracket_7" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">62005</field>
+    <field name="upper">82679</field>
+    <field name="fixed_tax">8823</field>
+    <field name="rate">30</field>
+  </record>
+  <record id="tax_2026_bracket_8" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">82679</field>
+    <field name="upper">109956</field>
+    <field name="fixed_tax">15025</field>
+    <field name="rate">35</field>
+  </record>
+  <record id="tax_2026_bracket_9" model="radis.rdep.tax.bracket">
+    <field name="table_id" ref="tax_table_2026"/>
+    <field name="lower">109956</field>
+    <field name="upper">0</field>
+    <field name="fixed_tax">24572</field>
+    <field name="rate">37</field>
+    <field name="open_end" eval="True"/>
+  </record>
+  </odoo>

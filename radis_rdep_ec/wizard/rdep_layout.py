@@ -158,7 +158,7 @@ def build_row(raw, c, defaults, simulation=False, calculated_utility=None):
     tax=rebate=net=None
     if c.get('rdep_tax_entered') and not simulation:
         tax=val('rdep_tax_due'); rebate=val('rdep_tax_rebate'); net=max(ZERO,tax-rebate)
-        note('Impuesto causado y rebaja ingresados externamente; no recalculados por el módulo.')
+        note('Impuesto causado y rebaja confirmados; verificar vigencia de la liquidación.')
     else: note('Impuesto causado y rebaja pendientes o simulación; columnas AM:AO sin valor.')
     if raw.get('ingresos_base') is None or raw.get('aporte_personal_iess') is None:
         note('Base gravada incompleta por datos de origen ausentes.')

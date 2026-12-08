@@ -40,9 +40,9 @@ class RdepComplementFormat(models.Model):
     rdep_salary_digno = fields.Monetary('Compensación económica salario digno', currency_field='currency_id')
     rdep_reclassify_no_iess = fields.Monetary('Reclasificación de ingreso base hacia no IESS', currency_field='currency_id', help='Resta del ingreso base importado y suma a otros ingresos gravados no IESS; no aumenta los ingresos totales.')
     rdep_reclassify_exempt = fields.Monetary('Reclasificación de ingreso base hacia exentos', currency_field='currency_id')
-    rdep_tax_due = fields.Monetary('Impuesto causado (valor verificado externo)', currency_field='currency_id')
-    rdep_tax_rebate = fields.Monetary('Rebaja gastos personales (valor verificado externo)', currency_field='currency_id')
-    rdep_tax_entered = fields.Boolean('Confirmo impuesto causado y rebaja ingresados externamente')
+    rdep_tax_due = fields.Monetary('Impuesto causado confirmado', currency_field='currency_id')
+    rdep_tax_rebate = fields.Monetary('Rebaja gastos personales confirmada', currency_field='currency_id')
+    rdep_tax_entered = fields.Boolean('Confirmo impuesto causado y rebaja revisados')
 
     @api.constrains('rdep_tax_due','rdep_tax_rebate','rdep_reclassify_no_iess','rdep_reclassify_exempt','rdep_salary_digno')
     def _check_format_amounts(self):
