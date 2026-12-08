@@ -1,4 +1,4 @@
-const APP_VERSION = "18.0.1.5.31";
+const APP_VERSION = "18.0.1.5.33";
 const DB_NAME = "conedera-field-app";
 const STORE_META = "meta";
 const STORE_PARTNERS = "partners";
@@ -620,10 +620,16 @@ function quoteListPrice(product){
   return `Precio lista: ${esc(product.currency||'')} ${money(product.price)}`;
 }
 function quoteVisibleStock(product) {
-  if (Number(product.stock_qty)>0) return true;
-  // Perfil de campo: conservar filtro por stock de bodega seleccionada.
-  if (!isRetailMode()) return false;
-  return Number(product.stock_other_qty)>0 || product.stock_elsewhere===true;
+  // La lista permitida proviene del bootstrap de la compañía activa. No aceptar
+  // resultados históricos de IndexedDB con otro alcance de visibilidad.
+  if (isRetailMode()) {
+    const ids=state.meta?.capabilities?.quote_retail_visible_warehouse_ids;
+    if (!Array.isArray(ids) || ids.length===0) return false;
+    const signature=[...ids].map(Number).sort((a,b)=>a-b).join(',');
+    if (product.retail_stock_scope !== signature) return false;
+    return Number(product.stock_visible_qty)>0;
+  }
+  return Number(product.stock_qty)>0;
 }
 function availableQuoteProducts(term) {
   const user=state.meta?.user;
@@ -1131,10 +1137,12 @@ async function searchQuoteProducts(value) {
     const user=state.meta?.user||{};
     // Las ubicaciones detalladas son información sensible: se muestran en línea,
     // pero NO se guardan en IndexedDB ni en cachés entre sesiones/permisos.
-    const tagged=result.map(p=>({...p,stock_locations:[],stock_warehouses:[],key:`${user.id}:${user.company_id}:${partnerId}:${warehouseId||0}:${pricelistId||0}:${p.id}`,
+    const retailScope=(state.meta?.capabilities?.quote_retail_visible_warehouse_ids||[]).map(Number).sort((a,b)=>a-b).join(',');
+    const scopedResult=result.map(p=>({...p,retail_stock_scope:retailScope}));
+    const tagged=scopedResult.map(p=>({...p,stock_locations:[],stock_warehouses:[],key:`${user.id}:${user.company_id}:${partnerId}:${warehouseId||0}:${pricelistId||0}:${p.id}`,
       user_id:user.id,company_id:user.company_id,partner_id:partnerId,warehouse_id:warehouseId||0,pricelist_id:pricelistId||0}));
     // Mostrar siempre los resultados del servidor aunque IndexedDB no acepte escrituras.
-    state.quoteResults=result.filter(p=>quoteVisibleStock(p) && Number(p.warehouse_id)===Number(warehouseId));
+    state.quoteResults=scopedResult.filter(p=>quoteVisibleStock(p) && Number(p.warehouse_id)===Number(warehouseId));
     state.quoteCategory='all';
     if (db) {
       try {

@@ -364,7 +364,8 @@ class ConederaFieldAppController(http.Controller):
                 "quote_update": request.env["sale.order"].check_access_rights("write", raise_exception=False),
                 "quote_negotiable_price_supported": "negotiable_price" in request.env["sale.order.line"]._fields,
                 "quote_can_negotiate": self._quote_can_negotiate(),
-                "pwa_server_version": "18.0.1.5.31",
+                "pwa_server_version": "18.0.1.5.33",
+                "quote_retail_visible_warehouse_ids": (self._retail_visible_warehouse_ids() if retail_role else []),
                 "census_role": census_role,
                 "quote_retail_role": retail_role,
                 "quote_retail_enabled": (request.env.user.has_group("conedera_odoo_census_mobile.group_quote_retail")
@@ -519,10 +520,14 @@ class ConederaFieldAppController(http.Controller):
                 raise ValidationError("Cantidad de stock inválida para %s." % product.display_name)
         return result
 
+    def _retail_visible_warehouse_ids(self):
+        from ..models.retail_stock_warehouses import retail_visible_warehouse_ids
+        return retail_visible_warehouse_ids(request.env, request.env.company)
+
     def _quote_stock_visibility_maps(self, products):
         """Existencias informativas por bodega y ubicación, en una sola agregación.
 
-        Tienda: bodegas de la compañía activa (aunque no pueda cotizar allí).
+        Tienda: solo bodegas explícitamente seleccionadas para la compañía.
         Campo: exclusivamente bodegas asignadas para cotizar.
         No mezcla compañías ni habilita utilizar otro almacén en la proforma.
         """
@@ -536,10 +541,10 @@ class ConederaFieldAppController(http.Controller):
         retail = user.has_group("conedera_odoo_census_mobile.group_quote_retail")
         authorized = {row["id"] for row in self._quote_warehouses()}
         warehouse_domain = [("company_id", "=", company.id)]
-        if not retail:
-            if not authorized:
-                return location_rows, warehouse_rows
-            warehouse_domain.append(("id", "in", list(authorized)))
+        visible_ids = set(self._retail_visible_warehouse_ids()) if retail else authorized
+        if not visible_ids:
+            return location_rows, warehouse_rows
+        warehouse_domain.append(("id", "in", list(visible_ids)))
         # Los datos sudo se limitan a una compañía, los productos del lote y
         # las raíces de bodegas visibles. Nunca se devuelven quants individuales.
         warehouses = request.env["stock.warehouse"].sudo().search(
@@ -633,9 +638,10 @@ class ConederaFieldAppController(http.Controller):
         products = self._quote_find_products(term=term)[:20]
         stock = self._quote_stock_map(products, wh)
         retail = request.env.user.has_group("conedera_odoo_census_mobile.group_quote_retail")
+        _, visible_warehouses = self._quote_stock_visibility_maps(products) if retail else ({}, {})
         return [{"id": product.id, "name": product.display_name,
                  "stock_warehouse": stock[product.id],
-                 "stock_company": (float(product.with_company(request.env.company).qty_available)
+                 "stock_company": (sum(max(0.0, float(row["quantity"])) for row in visible_warehouses.get(product.id, []))
                                    if retail else None),
                  "warehouse": wh.display_name, "root_location": wh.view_location_id.complete_name,
                  "uom": product.uom_id.name}
@@ -784,14 +790,20 @@ class ConederaFieldAppController(http.Controller):
             if not math.isfinite(qty) or qty <= 0 or qty > 100000:
                 raise ValidationError("Cantidad inválida para calcular precios.")
             onhand = stock_map[product.id]
-            # Solo Tienda amplía la visibilidad a otras bodegas de la compañía.
-            # Campo mantiene el filtro original sobre la bodega seleccionada.
+            # Tienda solo aparece si existe stock positivo en las bodegas
+            # explícitamente configuradas (incluso si la elegida para cotizar
+            # tiene cero o no pertenece al alcance de visibilidad).
+            # Campo conserva exactamente la validación histórica.
+            allowed_stock = sum(
+                max(0.0, float(row["quantity"]))
+                for row in stock_warehouses.get(product.id, [])
+            ) if retail_stock_visibility else 0.0
             other_stock = (sum(
                 max(0.0, float(row["quantity"]))
                 for row in stock_warehouses.get(product.id, [])
                 if row["id"] != warehouse.id
             ) if retail_stock_visibility else 0.0)
-            visible_qty = max(onhand, other_stock) if retail_stock_visibility else onhand
+            visible_qty = allowed_stock if retail_stock_visibility else onhand
             if only_in_stock and float_compare(
                 visible_qty, 0,
                 precision_rounding=min(product.uom_id.rounding or 0.000001, 0.000001)
@@ -811,11 +823,12 @@ class ConederaFieldAppController(http.Controller):
                 "currency": pricelist.currency_id.symbol or pricelist.currency_id.name,
                 "pricelist": pricelist.display_name, "qty_priced": qty,
                 "stock_qty": onhand, "stock_other_qty": other_stock,
+                "stock_visible_qty": visible_qty,
                 "stock_elsewhere": retail_stock_visibility and other_stock > 0,
                 "stock_kind": "physical", "stock_label": warehouse.display_name,
                 "stock_locations": stock_locations.get(product.id, []),
                 "stock_warehouses": stock_warehouses.get(product.id, []),
-                "stock_location_scope": ("company" if request.env.user.has_group(
+                "stock_location_scope": ("configured" if request.env.user.has_group(
                     "conedera_odoo_census_mobile.group_quote_retail") else "authorized"),
                 "warehouse_id": warehouse.id,
                 "image_url": "/catastro/app/quote/image/%d?partner_id=%d&size=small" % (product.id, partner.id),

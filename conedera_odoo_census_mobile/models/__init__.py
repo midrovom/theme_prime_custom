@@ -7,3 +7,5 @@ from . import retail_settings
 from . import quote_warehouse_access
 
 from . import radis_comment
+
+from . import retail_stock_warehouses

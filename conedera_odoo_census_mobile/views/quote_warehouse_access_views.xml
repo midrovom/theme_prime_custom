@@ -45,7 +45,7 @@
               </list>
             </field>
           </group>
-          <div class="text-muted">Añada tantas bodegas como requiera el usuario y guarde una sola vez. Las asignaciones existentes se mantienen. Tienda puede consultar el stock de otras bodegas de la empresa, pero solo cotizar en las asignadas.</div>
+          <div class="text-muted">Añada tantas bodegas como requiera el usuario y guarde una sola vez. Las asignaciones existentes se mantienen. Tienda puede consultar stock únicamente en las bodegas definidas en «Bodegas visibles para Tienda», pero solo cotizar en las asignadas al usuario.</div>
         </sheet>
       </form>
     </field>

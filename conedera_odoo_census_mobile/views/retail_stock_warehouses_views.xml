@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+ <record id="view_catastro_retail_stock_warehouse_wizard" model="ir.ui.view">
+  <field name="name">catastro.retail.stock.warehouse.wizard.form</field>
+  <field name="model">catastro.retail.stock.warehouse.wizard</field>
+  <field name="arch" type="xml">
+   <form string="Bodegas visibles para productos de Tienda">
+    <sheet>
+     <div class="alert alert-info" role="alert">La lista se aplica exclusivamente al perfil Tienda y a la empresa elegida. Solo aparecen productos con stock físico positivo en las bodegas seleccionadas. No cambia las bodegas autorizadas para cotizar ni los perfiles de campo.</div>
+     <group>
+      <field name="company_id" options="{'no_create': True, 'no_create_edit': True}"/>
+      <field name="warehouse_ids" widget="many2many_tags" domain="[('company_id', '=', company_id)]" options="{'no_create': True, 'no_create_edit': True}"/>
+     </group>
+     <div class="text-muted">Si deja la lista vacía, el catálogo de Tienda no mostrará productos por existencias. Seleccione las bodegas antes de utilizar la PWA. La ficha solo mostrará estas bodegas y sus ubicaciones.</div>
+    </sheet>
+    <footer>
+     <button string="Guardar bodegas de Tienda" type="object" name="action_save" class="btn-primary"/>
+     <button string="Cancelar" special="cancel" class="btn-secondary"/>
+    </footer>
+   </form>
+  </field>
+ </record>
+ <record id="action_catastro_retail_stock_warehouse_wizard" model="ir.actions.act_window">
+  <field name="name">Bodegas visibles para Tienda</field>
+  <field name="res_model">catastro.retail.stock.warehouse.wizard</field>
+  <field name="view_mode">form</field>
+  <field name="view_id" ref="view_catastro_retail_stock_warehouse_wizard"/>
+  <field name="target">new</field>
+ </record>
+ <menuitem id="menu_catastro_retail_stock_warehouses" name="Bodegas visibles para Tienda" parent="conedera_odoo_census.menu_census_configuration" sequence="67" action="action_catastro_retail_stock_warehouse_wizard" groups="base.group_system"/>
+</odoo>
