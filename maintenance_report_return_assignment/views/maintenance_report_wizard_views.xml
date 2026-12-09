@@ -48,7 +48,7 @@
                 <attribute name="invisible" add="(report_type == 'return')" separator=" or "/>
             </xpath>
             <xpath expr="//group/field[@name='entregado_por_id']" position="after">
-                <field name="entregado_por_id" string="Encargado de recepción de equipo devuelto"
+                <field name="entregado_por_id" string="Encargado de receptar equipo devuelto"
                        widget="many2one_avatar_employee"
                        invisible="report_type != 'return'"
                        required="report_type == 'return'"
