@@ -341,7 +341,7 @@ class MaintenanceReportWizard(models.TransientModel):
             raise UserError(_('Debe seleccionar al menos un equipo.'))
         kind, company_id = self._check_return_source(equipments)
         if not self.entregado_por_id:
-            raise UserError(_('Seleccione el encargado de entrega/recepción de equipos.'))
+            raise UserError(_('Seleccione el encargado de recepción de equipo devuelto.'))
 
         if kind == 'department':
             # El equipo sigue asignado al departamento. Solo cambia el
