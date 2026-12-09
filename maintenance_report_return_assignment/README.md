@@ -1,7 +1,7 @@
 # Maintenance Report — Entrega y devolución de equipos con historial (Odoo 18)
 
 **Módulo:** `maintenance_report_return_assignment`  
-**Versión:** `18.0.1.20.0`  
+**Versión:** `18.0.1.21.0`  
 **Dependencias:** `hr_maintenance`, `maintenance_report`, `maintenance_report_unifor`.
 
 ## Acta de entrega: dos comportamientos independientes
@@ -16,12 +16,12 @@
 |---|---|---|
 | **Empleado actual** | Autocompletado, solo lectura | Seleccionable entre empleados del departamento del equipo |
 | **Bodega de devolución** | Obligatoria, solo empleados con **Es bodega** | **Oculta**, no se exige ni se transfiere a bodega |
-| **Equipo entregado a (empleado)** | Empleados del departamento de la bodega elegida, excluidos los marcados **Es bodega** | Empleados del **Departamento receptor** seleccionado (por ejemplo, Sistemas o RRHH), excluidos los empleados-bodega |
+| **Equipo entregado a (empleado)** | Nombre libre obligatorio | Nombre libre obligatorio |
 | **Al generar PDF** | `employee_id` se actualiza al empleado-bodega, `equipment_assign_to = employee`, se registra quién devuelve y quién recibe | Se conserva `equipment_assign_to = department`, `department_id` y `employee_id` tal como estaban; registra quién devuelve y quién recibe |
 | **Acta PDF** | Firma del empleado anterior, no de Bodega Sistema | Firma del empleado seleccionado que devuelve, aunque el equipo no tenga un `employee_id` |
 | **Historial** | Tipo **Devolución de empleado a bodega**, empleado anterior, bodega, receptor, usuario, fecha | Tipo **Devolución de departamento sin cambio de asignación**, departamento de origen, empleado que devuelve, departamento del receptor, receptor, usuario y fecha |
 
-El campo **Equipo entregado a** toma siempre empleados reales (`hr.employee`) y valida el departamento, la empresa y **Es bodega** tanto en el formulario como al guardar. No crea nuevos empleados.
+El campo **Equipo entregado a** es texto libre obligatorio. No requiere una ficha de empleado ni valida el departamento o la empresa del receptor. Se mantienen las validaciones de bodega, empresa y departamento de destino y origen. No crea nuevos empleados. Los campos relacionales anteriores se conservan para lectura histórica; los nuevos movimientos guardan el nombre escrito.
 
 ## Historial de movimiento
 

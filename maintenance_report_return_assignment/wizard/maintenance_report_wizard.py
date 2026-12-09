@@ -48,18 +48,14 @@ class MaintenanceReportWizard(models.TransientModel):
         domain="[('permite_recepcion_equipos', '=', True), '|', "
                "('company_id', '=', False), ('company_id', '=', origen_empresa_id)]",
         help='Solo se muestran departamentos que tienen marcada la casilla '
-             'Habilitar como departamento receptor. Equipo entregado a '
-             'mostrará los empleados de ese departamento, excluyendo Es bodega.',
+             'Habilitar como departamento receptor.',
     )
     bodega_receptor_id = fields.Many2one(
-        'hr.employee', string='Equipo entregado a (empleado)',
-        # Dominio directo en el departamento seleccionado: evita depender de
-        # Many2many computados que no se actualizan siempre en el cliente.
-        domain="[('department_id', '=', receptor_department_filter_id or bodega_department_id), "
-               "('es_bodega', '=', False), ('id', '!=', bodega_employee_id)]",
-        help='Para equipos de departamento: empleados del Departamento receptor '
-             'seleccionado. Para equipos individuales: empleados del departamento '
-             'de la Bodega de devolución. No incluye empleados Es bodega.',
+        'hr.employee', string='Receptor anterior (relación histórica)',
+    )
+    bodega_receptor_nombre = fields.Char(
+        string='Equipo entregado a (empleado)',
+        help='Escriba el nombre de la persona que recibe físicamente el equipo.',
     )
 
     @staticmethod
@@ -124,15 +120,15 @@ class MaintenanceReportWizard(models.TransientModel):
             self.empleado_actual_id = False
         self.bodega_employee_id = False
         self.receptor_department_filter_id = False
-        self.bodega_receptor_id = False
+        self.bodega_receptor_nombre = False
 
     @api.onchange('bodega_employee_id')
     def _onchange_bodega_employee_id_return(self):
-        self.bodega_receptor_id = False
+        self.bodega_receptor_nombre = False
 
     @api.onchange('receptor_department_filter_id')
     def _onchange_receptor_department_filter_id(self):
-        self.bodega_receptor_id = False
+        self.bodega_receptor_nombre = False
 
     def _check_return_source(self, equipments):
         keys = self._origin_keys(equipments)
@@ -169,8 +165,8 @@ class MaintenanceReportWizard(models.TransientModel):
         return kind, company_id
 
     def _check_department_receiver(self, equipments, company_id):
-        """Validar departamento/receptor en el servidor, además del dominio UI."""
-        receiver = self.bodega_receptor_id
+        """Validar el departamento y el nombre libre del receptor."""
+        receiver = (self.bodega_receptor_nombre or '').strip()
         department = equipments[0].department_id
         destination = self.receptor_department_filter_id
         if not department:
@@ -186,21 +182,8 @@ class MaintenanceReportWizard(models.TransientModel):
             raise UserError(_(
                 'El Departamento receptor debe pertenecer a la empresa de los equipos.'
             ))
-        if not receiver or not receiver.exists():
-            raise UserError(_(
-                'Seleccione un empleado de Departamento receptor para registrar '
-                'quién recibió o revisó el equipo.'
-            ))
-        if receiver.es_bodega:
-            raise UserError(_(
-                'Equipo entregado a no puede ser un empleado con "Es bodega".'
-            ))
-        if receiver.department_id != destination:
-            raise UserError(_(
-                'El empleado receptor debe pertenecer al departamento seleccionado: %s.'
-            ) % destination.display_name)
-        if receiver.company_id and receiver.company_id.id != company_id:
-            raise UserError(_('El receptor pertenece a otra empresa.'))
+        if not receiver:
+            raise UserError(_('Ingrese el nombre de la persona que recibió el equipo.'))
         if department.company_id and department.company_id.id != company_id:
             raise UserError(_('El departamento de origen pertenece a otra empresa.'))
         if self.bodega_employee_id:
@@ -222,13 +205,17 @@ class MaintenanceReportWizard(models.TransientModel):
             previous = History.search([
                 ('equipment_id', '=', equipment.id),
                 ('movement_type', '=', 'department_return'),
-                ('destination_department_id', '=', receiver.department_id.id),
+                ('destination_department_id', '=', self.receptor_department_filter_id.id),
             ], limit=1)
             previous_receiver = previous.receiver_employee_id if previous else False
+            previous_receiver_name = (
+                previous.receiver_name or (previous_receiver.display_name if previous_receiver else False)
+            ) if previous else False
             equipment.write({
                 'devolucion_acta_empleado_id': employee.id,
                 'devolucion_acta_departamento_id': department.id,
-                'devolucion_acta_receptor_id': receiver.id,
+                'devolucion_acta_receptor_id': False,
+                'devolucion_acta_receptor_nombre': receiver,
                 'entregado_por_id': self.entregado_por_id.id,
             })
             History.create({
@@ -240,14 +227,14 @@ class MaintenanceReportWizard(models.TransientModel):
                 'previous_department_id': department.id,
                 'destination_department_id': self.receptor_department_filter_id.id,
                 'warehouse_employee_id': False,
-                'receiver_employee_id': receiver.id,
+                'receiver_employee_id': False,
                 'previous_receiver_employee_id': previous_receiver.id if previous_receiver else False,
                 'registered_by_id': operator.id,
                 'previous_employee_name': employee.display_name,
                 'previous_department_name': department.display_name,
                 'warehouse_name': False,
-                'receiver_name': receiver.display_name,
-                'previous_receiver_name': previous_receiver.display_name if previous_receiver else False,
+                'receiver_name': receiver,
+                'previous_receiver_name': previous_receiver_name,
                 'registered_by_name': operator.display_name,
             })
             equipment.message_post(
@@ -258,7 +245,7 @@ class MaintenanceReportWizard(models.TransientModel):
                        'Registrado por %(operator)s.') % {
                     'department': escape(department.display_name),
                     'employee': escape(employee.display_name),
-                    'receiver': escape(receiver.display_name),
+                    'receiver': escape(receiver),
                     'destination': escape(self.receptor_department_filter_id.display_name),
                     'operator': escape(operator.display_name),
                 },
@@ -362,21 +349,23 @@ class MaintenanceReportWizard(models.TransientModel):
             self._register_department_return(equipments, company_id)
         else:
             # Comportamiento heredado del antiguo botón Asignar a bodega.
-            if not self.bodega_employee_id or not self.bodega_receptor_id:
+            receiver = (self.bodega_receptor_nombre or '').strip()
+            if not self.bodega_employee_id or not receiver:
                 raise UserError(_(
-                    'Seleccione la Bodega de devolución y su empleado receptor.'
+                    'Seleccione la Bodega de devolución e ingrese el nombre del receptor.'
                 ))
             assignment = self.env['maintenance.equipment.bodega.wizard'].create({
                 'equipment_ids': [(6, 0, equipments.ids)],
                 'company_id': company_id,
                 'bodega_employee_id': self.bodega_employee_id.id,
-                'bodega_receptor_id': self.bodega_receptor_id.id,
+                'bodega_receptor_nombre': receiver,
             })
             assignment._apply_assignment(return_employee=self.empleado_actual_id)
             equipments.write({
                 'devolucion_acta_empleado_id': self.empleado_actual_id.id,
                 'devolucion_acta_departamento_id': False,
-                'devolucion_acta_receptor_id': self.bodega_receptor_id.id,
+                'devolucion_acta_receptor_id': False,
+                'devolucion_acta_receptor_nombre': receiver,
                 'entregado_por_id': self.entregado_por_id.id,
             })
         return self.env.ref(

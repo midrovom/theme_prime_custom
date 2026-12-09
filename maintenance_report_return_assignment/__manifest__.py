@@ -2,7 +2,7 @@
 {
     'name': 'Maintenance Report - Asignación a bodega',
     'summary': 'Historial de entregas y devoluciones por empleado y departamento',
-    'version': '18.0.1.20.0',
+    'version': '18.0.1.21.0',
     'category': 'Maintenance',
     'license': 'LGPL-3',
     'depends': [
@@ -20,6 +20,7 @@
         'views/maintenance_equipment_list_views.xml',
         'data/maintenance_equipment_bodega_server_action.xml',
         'views/maintenance_report_wizard_views.xml',
+        'wizard/maintenance_equipment_bodega_wizard_views.xml',
         'report/maintenance_equipment_return_templates.xml',
         'report/maintenance_equipment_delivery_templates.xml',
     ],
