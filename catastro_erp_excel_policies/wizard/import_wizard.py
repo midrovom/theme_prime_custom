@@ -9,6 +9,7 @@ import unicodedata
 from odoo import _, api, fields, models
 from odoo.exceptions import AccessError, UserError, ValidationError
 from .xlsx_reader import read_first_sheet
+from .policy_plan import plan_products, counts
 
 
 HEADERS = {
@@ -106,6 +107,16 @@ class CatastroERPExcelImportWizard(models.TransientModel):
     program_id = fields.Many2one('loyalty.program', string='Programa Loyalty existente')
     rule_id = fields.Many2one('loyalty.rule', string='Regla a actualizar')
     reward_id = fields.Many2one('loyalty.reward', string='Recompensa a actualizar')
+    policy_flow = fields.Selection([('group', 'Grupo de políticas guardado'),
+                                    ('legacy', 'Código ERP manual (compatibilidad)')],
+                                   required=True, default='group', string='Destino de la política')
+    policy_group_id = fields.Many2one('catastro.erp.policy.group', string='Política comercial',
+                                      domain="[('company_id', '=', company_id)]")
+    group_operation = fields.Selection([
+        ('replace', 'Reemplazar todos los descuentos de esta política'),
+        ('update', 'Actualizar solo los SKU del Excel'),
+        ('add', 'Añadir únicamente SKU nuevos'),
+    ], required=True, default='update', string='Operación del grupo')
     campaign_name = fields.Char(string='Nombre de política ERP')
     campaign_key = fields.Char(string='Código de política ERP',
                                help='Identificador estable para actualizar la misma política en futuras importaciones.')
@@ -141,13 +152,14 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         company_id = vals.get('company_id') or self.env.context.get('default_company_id') or self.env.company.id
         company = self.env['res.company'].browse(company_id).exists()
         import_kind = vals.get('import_kind') or self.env.context.get('default_import_kind') or 'policy'
-        if company and import_kind != 'pricelist':
+        if company and import_kind != 'pricelist' and not (
+                import_kind == 'policy' and vals.get('policy_flow', self.env.context.get('default_policy_flow', 'group')) == 'group'):
             warehouses = company.catastro_erp_default_warehouse_ids.filtered(
                 lambda wh: wh.company_id == company)
             if warehouses:
                 if 'warehouse_ids' in fields_list and 'warehouse_ids' not in vals:
                     vals['warehouse_ids'] = [(6, 0, warehouses.ids)]
-                if 'apply_warehouse_scope' in fields_list and 'apply_warehouse_scope' not in vals:
+                if 'apply_warehouse_scope' in fields_list and 'default_apply_warehouse_scope' not in self.env.context:
                     vals['apply_warehouse_scope'] = True
         return vals
 
@@ -155,10 +167,157 @@ class CatastroERPExcelImportWizard(models.TransientModel):
     def _onchange_company_warehouse_defaults(self):
         # La selección sigue siendo editable para cada lote; cambiar la empresa
         # vuelve a cargar sus valores, evitando mezclar bodegas de compañías.
+        if self.import_kind == 'policy' and self.policy_flow == 'group':
+            if self.policy_group_id.company_id != self.company_id:
+                self.policy_group_id = False
+            self._onchange_policy_group()
+            return
         warehouses = self.company_id.catastro_erp_default_warehouse_ids.filtered(
             lambda wh: wh.company_id == self.company_id)
         self.warehouse_ids = [(6, 0, warehouses.ids)]
         self.apply_warehouse_scope = bool(warehouses) and self.import_kind != 'pricelist'
+
+    @api.onchange('policy_group_id', 'policy_flow', 'import_kind')
+    def _onchange_policy_group(self):
+        if self.import_kind == 'policy' and self.policy_flow == 'group':
+            group = self.policy_group_id
+            if group and group.company_id != self.company_id:
+                self.policy_group_id = False
+                group = self.policy_group_id
+            self.campaign_name = group.name
+            self.campaign_key = group.code
+            self.warehouse_ids = group.warehouse_ids
+            self.apply_warehouse_scope = bool(group)
+        elif self.import_kind != 'pricelist':
+            self._onchange_company_warehouse_defaults()
+        else:
+            self.apply_warehouse_scope = False
+
+    def _is_group_policy(self):
+        return self.import_kind == 'policy' and self.policy_flow == 'group'
+
+    def _policy_group_check(self):
+        if self._is_group_policy():
+            group = self.policy_group_id
+            if not group or group.company_id != self.company_id:
+                raise ValidationError('Seleccione un grupo de políticas de la empresa.')
+            group.check_access('read')
+            if self.company_id not in self.env.companies:
+                raise AccessError('Seleccione una empresa activa y autorizada.')
+            if (self.campaign_key != group.code or self.campaign_name != group.name
+                    or not self.apply_warehouse_scope or set(self.warehouse_ids.ids) != set(group.warehouse_ids.ids)):
+                raise ValidationError('La configuración del grupo cambió. Vuelva a seleccionar el grupo y valide el Excel.')
+        elif self.import_kind == 'policy' and self.campaign_key:
+            if self.env['catastro.erp.policy.group'].search_count([
+                ('company_id', '=', self.company_id.id), ('code', '=', self.campaign_key.strip())
+            ]):
+                raise ValidationError('Este código ERP ya pertenece a un grupo. Selecciónelo en el modo Grupo de políticas guardado.')
+
+    def _existing_policy_programs(self):
+        prefix = '%s:%s:' % (self.company_id.id, self.campaign_key.strip())
+        return self.env['loyalty.program'].with_company(self.company_id).with_context(active_test=False).search([
+            ('company_id', '=', self.company_id.id), ('catastro_erp_batch_key', '!=', False)
+        ]).filtered(lambda p: p.catastro_erp_batch_key.startswith(prefix))
+
+    def _scope_values(self, *records):
+        # Read the same fields used by the existing warehouse integration.
+        values = []
+        for recordset in records:
+            for record in recordset:
+                info = self._warehouse_target_field(record)
+                if info:
+                    values.append(set(record[info[0]].ids))
+        return values
+
+    def _group_plan(self, rows):
+        previous, programs, keys = {}, self._existing_policy_programs(), set()
+        scope = set(self.warehouse_ids.ids)
+        prefix = '%s:%s:' % (self.company_id.id, self.campaign_key.strip())
+        snapshot = []
+        for program in programs:
+            key = program.catastro_erp_batch_key
+            if key in keys:
+                raise ValidationError('Hay programas ERP duplicados: %s.' % key)
+            keys.add(key)
+            rule, reward = program.rule_ids, program.reward_ids
+            if len(rule) != 1 or len(reward) != 1:
+                raise ValidationError('El programa %s fue modificado manualmente. Revíselo.' % program.name)
+            rate = round(reward.discount, 6)
+            if (program.program_type != 'promotion' or reward.reward_type != 'discount'
+                    or reward.discount_mode != 'percent' or reward.discount_applicability != 'specific'
+                    or key != prefix + ('%.6f' % rate)
+                    or set(rule.product_ids.ids) != set(reward.discount_product_ids.ids)):
+                raise ValidationError('La estructura de %s no coincide con una política plana ERP. Revísela antes de importar.' % program.name)
+            values = self._scope_values(program, rule, reward)
+            if program.active and (not values or any(v != scope for v in values)):
+                raise ValidationError('Las bodegas de %s no coinciden con el grupo. Revise la asignación existente antes de vincularlo.' % program.name)
+            snapshot.append((program.id, str(program.write_date), str(rule.write_date), str(reward.write_date),
+                             program.active, rate, tuple(sorted(rule.product_ids.ids)),
+                             tuple(tuple(sorted(v)) for v in values)))
+            if program.active:
+                for product in rule.product_ids:
+                    if product.id in previous:
+                        raise ValidationError('El SKU %s tiene más de un descuento en esta política. Corrija la duplicidad antes de importar.' % product.default_code)
+                    previous[product.id] = rate
+        incoming = {r['product'].id: round(r['discount'], 6) for r in rows}
+        if any(rate <= 0 for rate in incoming.values()):
+            raise ValidationError('Los descuentos deben ser positivos con un máximo de seis decimales.')
+        final = plan_products(previous, incoming, self.group_operation)
+        self._check_group_conflicts(final, programs)
+        return previous, final, tuple(sorted(snapshot))
+
+    def _check_group_conflicts(self, final, own_programs):
+        if not final:
+            return
+        scope = set(self.warehouse_ids.ids)
+        # Only explicit SKU percentage rewards can be compared reliably here.
+        # Empty/unknown warehouse scope is conservatively treated as unrestricted.
+        rewards = self.env['loyalty.reward'].with_company(self.company_id).search([
+            ('program_id.active', '=', True),
+            ('program_id.company_id', 'in', [False, self.company_id.id]),
+            ('program_id', 'not in', own_programs.ids),
+            ('reward_type', '=', 'discount'), ('discount_mode', '=', 'percent'),
+            ('discount_applicability', '=', 'specific'),
+            ('discount_product_ids', 'in', list(final)),
+        ])
+        conflicts = []
+        for reward in rewards:
+            program = reward.program_id
+            values = self._scope_values(program, program.rule_ids, reward)
+            possible = set().union(*values) if values and all(values) else scope
+            if not scope.intersection(possible):
+                continue
+            for product in reward.discount_product_ids:
+                if product.id in final:
+                    conflicts.append('%s — %s (%s%%)' % (product.default_code, program.name, reward.discount))
+                    if len(conflicts) >= 20:
+                        break
+            if len(conflicts) >= 20:
+                break
+        if conflicts:
+            raise ValidationError('Posible conflicto de promociones por SKU y bodega. Revise estos descuentos activos antes de importar (hasta 20):\n' + '\n'.join(conflicts))
+
+    def _group_preview_html(self, plan):
+        previous, final, _snapshot = plan
+        added, changed, removed, unchanged = counts(previous, final)
+        product_model = self.env['product.product'].with_context(active_test=False)
+        ids = sorted(set(previous) | set(final), key=lambda p: (previous.get(p) == final.get(p), p))
+        sample = []
+        for product in product_model.browse(ids[:30]):
+            old, new = previous.get(product.id), final.get(product.id)
+            state = 'Nuevo' if old is None else 'Retirado' if new is None else 'Sin cambio' if old == new else 'Actualizado'
+            sample.append('<tr><td>%s</td><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+                html.escape(product.default_code or product.display_name),
+                '—' if old is None else '%g %%' % old,
+                '—' if new is None else '%g %%' % new, state))
+        return ('<p><strong>Política: %s (%s)</strong><br/>Bodegas: %s</p>'
+                '<p>SKU nuevos: %d | Actualizados: %d | Retirados: %d | Sin cambios: %d. '
+                'Total final: %d. No se modifican otras políticas.</p>'
+                '<table class="table table-sm"><thead><tr><th>SKU</th><th>Anterior</th><th>Nuevo</th><th>Estado</th></tr></thead>'
+                '<tbody>%s</tbody></table><p>Muestra de hasta 30 SKU, cambios primero.</p>') % (
+                    html.escape(self.policy_group_id.name), html.escape(self.policy_group_id.code),
+                    html.escape(', '.join(self.warehouse_ids.mapped('display_name'))),
+                    added, changed, removed, unchanged, len(final), ''.join(sample))
 
     @api.onchange('program_id')
     def _onchange_program(self):
@@ -284,6 +443,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         return rows
 
     def _check_context(self, rows):
+        self._policy_group_check()
         self._check_warehouse_scope()
         if self.import_kind in ('rule', 'reward'):
             if not self.program_id:
@@ -355,13 +515,19 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         return {'type': 'ir.actions.act_window', 'res_model': self._name,
                 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
-    def _preview_signature(self, payload):
+    def _preview_signature(self, payload, plan=None):
         controls = (self.import_kind, self.company_id.id, self.program_id.id,
                     self.rule_id.id, self.reward_id.id, self.campaign_name,
                     self.campaign_key, self.pricelist_id.id, self.new_pricelist,
                     self.pricelist_name, self.currency_id.id, self.restrict_users,
                     tuple(sorted(self.allowed_user_ids.ids)), self.update_mode,
                     self.apply_warehouse_scope, tuple(sorted(self.warehouse_ids.ids)))
+        if self._is_group_policy():
+            previous, final, snapshot = plan
+            controls += (self.policy_group_id.id, self.group_operation, snapshot,
+                         tuple(sorted(previous.items())), tuple(sorted(final.items())))
+        else:
+            controls += (self.policy_flow,)
         return sha256(payload + repr(controls).encode('utf-8')).hexdigest()
 
     def action_preview(self):
@@ -374,6 +540,11 @@ class CatastroERPExcelImportWizard(models.TransientModel):
             preview_lines.append('<tr><td>%s</td><td>%s</td><td>%s</td></tr>' %
                                  (html.escape(r['sku']), html.escape(r['product'].display_name), html.escape(info)))
         rates = len({r['discount'] for r in rows if r['discount'] is not None})
+        if self._is_group_policy():
+            plan = self._group_plan(rows)
+            self.write({'preview_hash': self._preview_signature(payload, plan), 'preview_ok': True,
+                        'preview_html': self._group_preview_html(plan)})
+            return self._reopen()
         self.write({
             'preview_hash': self._preview_signature(payload), 'preview_ok': True,
             'preview_html': '<p><strong>Válido: %d SKU, %d porcentajes diferentes.</strong> '
@@ -383,7 +554,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         })
         return self._reopen()
 
-    def _upsert_policy(self, rows):
+    def _upsert_policy(self, rows, force_replace=False):
         by_rate = defaultdict(list)
         for row in rows:
             by_rate[row['discount']].append(row['product'])
@@ -408,6 +579,15 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                            'discount_product_ids': [(6, 0, prod_ids)], 'required_points': 1,
                            'description': '%s: %s%%' % (self.campaign_name, percent)}
             label = '%s | %s%%' % (self.campaign_name.strip(), percent)
+            if program and self._is_group_policy() and program.active:
+                if set(program.rule_ids.product_ids.ids) != set(prod_ids):
+                    program.rule_ids.write({'product_ids': [(6, 0, prod_ids)]})
+                    program.reward_ids.write({'discount_product_ids': [(6, 0, prod_ids)]})
+                if any(v != set(self.warehouse_ids.ids) for v in self._scope_values(program, program.rule_ids, program.reward_ids)):
+                    raise ValidationError('Cambió la asignación de bodegas de %s.' % program.name)
+                # The preview already checked the exact warehouse scope. Preserve
+                # existing dates, custom descriptions and other rule attributes.
+                continue
             if program:
                 program.write({'name': label, 'active': True})
                 if not program.rule_ids or not program.reward_ids:
@@ -432,8 +612,12 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                 created.reward_ids.write(reward_vals)
                 program = created
             self._assign_warehouse_scope(program, program.rule_ids, program.reward_ids)
-        if self.update_mode == 'replace':
-            (existing.filtered(lambda p: p.catastro_erp_batch_key not in current_keys)).write({'active': False})
+            if self._is_group_policy():
+                values = self._scope_values(program, program.rule_ids, program.reward_ids)
+                if not values or any(v != set(self.warehouse_ids.ids) for v in values):
+                    raise ValidationError('No se pudo confirmar la asignación de bodegas de %s.' % program.name)
+        if force_replace or self.update_mode == 'replace':
+            (existing.filtered(lambda p: p.catastro_erp_batch_key not in current_keys and (p.active or not force_replace))).write({'active': False})
         return 'Política %s: %d productos, %d programas por porcentaje.' % (
             self.campaign_name, len(rows), len(by_rate))
 
@@ -517,10 +701,31 @@ class CatastroERPExcelImportWizard(models.TransientModel):
 
     def action_import(self):
         self.ensure_one()
-        rows, payload = self._validated()
-        if not self.preview_ok or self.preview_hash != self._preview_signature(payload):
-            raise ValidationError('Valide nuevamente el Excel antes de aplicar cambios.')
+        self._check_manager()
+        if self.import_kind == 'policy' and self.company_id not in self.env.companies:
+            raise AccessError('Seleccione una empresa activa y autorizada.')
         if self.import_kind == 'policy':
+            # Serialize ERP policy imports within the same company, including legacy mode.
+            self.env.cr.execute('SELECT pg_advisory_xact_lock(%s, %s)', (179024811, self.company_id.id))
+        rows, payload = self._validated()
+        plan = self._group_plan(rows) if self._is_group_policy() else None
+        if not self.preview_ok or self.preview_hash != self._preview_signature(payload, plan):
+            raise ValidationError('Valide nuevamente el Excel antes de aplicar cambios.')
+        if self._is_group_policy():
+            previous, final, _snapshot = plan
+            added, changed, removed, unchanged = counts(previous, final)
+            products = self.env['product.product'].with_context(active_test=False)
+            # Rebuild the complete rate buckets. A changed SKU is removed from its old rate.
+            planned = [{'product': products.browse(pid), 'discount': rate} for pid, rate in final.items()]
+            self._upsert_policy(planned, force_replace=True)
+            summary = ('Política %s: %d nuevos, %d actualizados, %d retirados, %d sin cambios. Total %d.' %
+                       (self.policy_group_id.name, added, changed, removed, unchanged, len(final)))
+            self.env['catastro.erp.policy.import.log'].sudo().create({
+                'group_id': self.policy_group_id.id, 'user_id': self.env.uid,
+                'filename': self.filename, 'operation': self.group_operation,
+                'warehouse_names': ', '.join(self.warehouse_ids.mapped('display_name')), 'summary': summary,
+            })
+        elif self.import_kind == 'policy':
             summary = self._upsert_policy(rows)
         elif self.import_kind == 'rule':
             summary = self._import_rule(rows)

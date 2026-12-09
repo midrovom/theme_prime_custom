@@ -9,14 +9,26 @@
                     <group>
                         <field name="import_kind" widget="radio"/>
                         <field name="company_id" options="{'no_create': True}"/>
-                        <field name="update_mode"/>
+                        <field name="policy_flow" invisible="import_kind != 'policy'"/>
+                        <field name="update_mode" invisible="import_kind == 'policy' and policy_flow == 'group'"/>
+                        <field name="group_operation" invisible="import_kind != 'policy' or policy_flow != 'group'"/>
                     </group>
                     <group string="Loyalty" invisible="import_kind == 'pricelist'">
                         <field name="program_id" invisible="import_kind == 'policy'" options="{'no_create': True}"/>
                         <field name="rule_id" invisible="import_kind != 'rule'" options="{'no_create': True}" domain="[('program_id','=',program_id)]"/>
                         <field name="reward_id" invisible="import_kind != 'reward'" options="{'no_create': True}" domain="[('program_id','=',program_id)]"/>
-                        <field name="campaign_name" invisible="import_kind != 'policy'" placeholder="Promociones ERP noviembre"/>
-                        <field name="campaign_key" invisible="import_kind != 'policy'" placeholder="PROMO-ERP-2026-11"/>
+                        <field name="policy_group_id" invisible="import_kind != 'policy' or policy_flow != 'group'"
+                               required="import_kind == 'policy' and policy_flow == 'group'"
+                               domain="[('company_id', '=', company_id)]" context="{'default_company_id': company_id}"
+                               options="{'no_quick_create': True}"/>
+                        <field name="campaign_name" invisible="import_kind != 'policy'" readonly="policy_flow == 'group'"
+                               force_save="1" placeholder="Promociones ERP noviembre"/>
+                        <field name="campaign_key" invisible="import_kind != 'policy'" readonly="policy_flow == 'group'"
+                               force_save="1" placeholder="PROMO-ERP-2026-11"/>
+                        <div colspan="2" class="text-muted" invisible="import_kind != 'policy' or policy_flow != 'group'">
+                            Reemplazar retira SKU ausentes del Excel. Actualizar conserva SKU ausentes. Añadir conserva todos los descuentos existentes.
+                            Solo se modifica la política seleccionada.
+                        </div>
                     </group>
                     <group string="Lista de precios" invisible="import_kind != 'pricelist'">
                         <field name="new_pricelist"/>
@@ -27,16 +39,19 @@
                         <field name="allowed_user_ids" widget="many2many_tags" invisible="not restrict_users"/>
                     </group>
                     <group string="Bodegas para todas las políticas importadas" invisible="import_kind == 'pricelist'">
-                        <field name="apply_warehouse_scope"/>
+                        <field name="apply_warehouse_scope" readonly="import_kind == 'policy' and policy_flow == 'group'" force_save="1"/>
                         <field name="warehouse_ids" widget="many2many_tags"
                                domain="[('company_id', '=', company_id)]"
                                options="{'no_create': True}"
                                invisible="not apply_warehouse_scope"
-                               required="apply_warehouse_scope"/>
-                        <div colspan="2" class="text-muted">
+                               required="apply_warehouse_scope" readonly="import_kind == 'policy' and policy_flow == 'group'" force_save="1"/>
+                        <div colspan="2" class="text-muted" invisible="import_kind == 'policy' and policy_flow == 'group'">
                             Se cargan las bodegas predeterminadas de la empresa. Puede cambiarlas para este Excel.
                             Si no activa esta opción, se conservan las bodegas existentes.
                             Requiere el módulo de Loyalty por bodega compatible.
+                        </div>
+                        <div colspan="2" class="text-muted" invisible="import_kind != 'policy' or policy_flow != 'group'">
+                            Las bodegas provienen de la política comercial guardada. Para otros descuentos y bodegas cree otro grupo.
                         </div>
                     </group>
                     <group string="Archivo Excel">

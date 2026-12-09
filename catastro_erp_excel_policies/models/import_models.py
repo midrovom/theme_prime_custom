@@ -41,11 +41,19 @@ class LoyaltyProgramERPPolicy(models.Model):
 
     def action_catastro_excel_policy_import(self):
         self.ensure_one()
+        if self.catastro_erp_batch_key and self.company_id:
+            parts = self.catastro_erp_batch_key.split(':')
+            if len(parts) == 3:
+                group = self.env['catastro.erp.policy.group'].search([
+                    ('company_id', '=', self.company_id.id), ('code', '=', parts[1])], limit=1)
+                if group:
+                    return group.action_import_excel()
         return {
             'type': 'ir.actions.act_window', 'res_model': 'catastro.erp.excel.import.wizard',
             'name': _('Importar política SKU por porcentaje'), 'view_mode': 'form', 'target': 'new',
             'context': {
                 'default_import_kind': 'policy',
+                'default_policy_flow': 'legacy',
                 'default_company_id': self.company_id.id or self.env.company.id,
                 'default_campaign_name': self.name,
             },

@@ -1,3 +1,7 @@
 id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
 access_catastro_erp_excel_wizard_sales_manager,catastro.erp.excel.import.wizard manager,model_catastro_erp_excel_import_wizard,sales_team.group_sale_manager,1,1,1,1
 access_catastro_erp_excel_wizard_system,catastro.erp.excel.import.wizard admin,model_catastro_erp_excel_import_wizard,base.group_system,1,1,1,1
+access_erp_policy_group_manager,erp.policy.group manager,model_catastro_erp_policy_group,sales_team.group_sale_manager,1,1,1,1
+access_erp_policy_group_system,erp.policy.group system,model_catastro_erp_policy_group,base.group_system,1,1,1,1
+access_erp_policy_log_manager,erp.policy.log manager,model_catastro_erp_policy_import_log,sales_team.group_sale_manager,1,0,0,0
+access_erp_policy_log_system,erp.policy.log system,model_catastro_erp_policy_import_log,base.group_system,1,0,0,0
