@@ -78,6 +78,7 @@ class PeriodTax(models.Model):
     tax_threshold=fields.Float(related='tax_table_id.threshold',string='Fracción exenta')
     portal_open=fields.Boolean('Recepción de declaraciones habilitada')
     portal_deadline=fields.Date('Fecha límite (opcional)')
+    portal_status=fields.Selection([('closed','Cerrado'),('expired','Vencido'),('open','Abierto')],compute='_compute_portal_status',string='Estado de recepción')
     declaration_ids=fields.One2many('radis.rdep.declaration','period_id',string='Declaraciones')
     @api.constrains('year','tax_table_id')
     def _check_tax_table(self):
@@ -106,9 +107,31 @@ class PeriodTax(models.Model):
         if changed:
             changed.mapped('employee_ids.complement_ids').sudo().write({'rdep_tax_entered':False})
         return result
-    def _portal_is_open(self):
+    def _portal_status_value(self):
         self.ensure_one()
-        return self.portal_open and (not self.portal_deadline or fields.Date.today()<=self.portal_deadline)
+        if not self.portal_open:
+            return 'closed'
+        if self.portal_deadline and fields.Date.today()>self.portal_deadline:
+            return 'expired'
+        return 'open'
+
+    @api.depends('portal_open','portal_deadline')
+    def _compute_portal_status(self):
+        for r in self:
+            r.portal_status=r._portal_status_value()
+
+    def _portal_is_open(self):
+        return self._portal_status_value()=='open'
+
+    def _portal_blocker(self):
+        self.ensure_one()
+        status=self._portal_status_value()
+        if status=='closed':
+            return 'Período cerrado: habilite Recepción de declaraciones en IR y portal.'
+        if status=='expired':
+            return 'Fecha límite vencida (%s): revise la fecha de recepción en IR y portal.' % self.portal_deadline
+        return False
+
     def action_tax_review(self):
         self.ensure_one(); self.check_access('read')
         return {'type':'ir.actions.act_window','name':'Revisión impuesto a la renta','res_model':'radis.rdep.complement','view_mode':'list,form','views':[(self.env.ref('radis_rdep_ec.view_tax_review').id,'list'),(False,'form')],'domain':[('employee_id.period_id','=',self.id),('employee_id.source_missing','=',False)]}
