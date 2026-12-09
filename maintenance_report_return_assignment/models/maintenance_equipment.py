@@ -32,6 +32,9 @@ class MaintenanceEquipment(models.Model):
         'hr.employee', string='Recibido por (empleado)', readonly=True,
         copy=False, tracking=True,
     )
+    bodega_receptor_ultimo_nombre = fields.Char(
+        string='Recibido por', readonly=True, copy=False, tracking=True,
+    )
     # Último documento generado: fotografía del firmante y receptor. En
     # devoluciones departamentales employee_id y department_id NO se alteran.
     devolucion_acta_empleado_id = fields.Many2one(
@@ -45,6 +48,9 @@ class MaintenanceEquipment(models.Model):
     devolucion_acta_receptor_id = fields.Many2one(
         'hr.employee', string='Último empleado receptor',
         readonly=True, copy=False, ondelete='set null',
+    )
+    devolucion_acta_receptor_nombre = fields.Char(
+        string='Último receptor del acta', readonly=True, copy=False,
     )
     bodega_historial_ids = fields.One2many(
         'maintenance.equipment.bodega.history', 'equipment_id',

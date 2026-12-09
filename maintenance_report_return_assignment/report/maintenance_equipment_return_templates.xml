@@ -13,7 +13,7 @@
                 <span t-out="docs[0].employee_id.name or ''"/>
                 <br/>
                 <strong>Recibido por:</strong>
-                <span t-out="docs[0].devolucion_acta_receptor_id.name or ''"/>
+                <span t-out="docs[0].devolucion_acta_receptor_nombre or docs[0].devolucion_acta_receptor_id.name or ''"/>
             </p>
         </xpath>
         <xpath expr="(//p//span[@t-out='docs[0].employee_id.name'])[1]"

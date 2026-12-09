@@ -38,9 +38,11 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
         compute='_compute_bodega_department_id', readonly=True,
     )
     bodega_receptor_id = fields.Many2one(
-        'hr.employee', string='Equipo entregado a (empleado)', required=True,
-        domain="[('department_id', '=', bodega_department_id), ('es_bodega', '=', False), ('id', '!=', bodega_employee_id), '|', ('company_id', '=', False), ('company_id', '=', company_id)]",
-        help='Empleado que recibió físicamente los equipos. Solo aparecen empleados del departamento de la bodega que NO tengan marcada la casilla Es bodega. El equipo queda asignado a la bodega.',
+        'hr.employee', string='Receptor anterior (relación histórica)',
+    )
+    bodega_receptor_nombre = fields.Char(
+        string='Equipo entregado a (empleado)', required=True,
+        help='Escriba el nombre de quien recibe los equipos. El equipo queda asignado a la bodega.',
     )
 
     @api.depends('equipment_ids', 'equipment_id')
@@ -57,7 +59,7 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
     def _onchange_bodega_employee_id(self):
         # Evitar que quede una persona de un departamento distinto cuando el
         # usuario cambia la bodega antes de confirmar.
-        self.bodega_receptor_id = False
+        self.bodega_receptor_nombre = False
 
     def action_confirm_assignment(self):
         """Compatibilidad con acciones antiguas; la interfaz usa el acta."""
@@ -79,7 +81,7 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
             raise UserError(_('Uno de los equipos seleccionados ya no existe.'))
 
         destination = self.bodega_employee_id
-        receiver = self.bodega_receptor_id
+        receiver = (self.bodega_receptor_nombre or '').strip()
         if not destination or not destination.exists() or not destination.es_bodega:
             raise UserError(_('Seleccione un empleado con la casilla "Es bodega".'))
         if not destination.department_id:
@@ -87,19 +89,8 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
                 'La bodega "%s" no tiene departamento. Asígnele un departamento '
                 'en Empleados antes de registrar la entrega.'
             ) % destination.display_name)
-        if not receiver or not receiver.exists():
-            raise UserError(_('Seleccione al empleado que recibió el equipo en la bodega.'))
-        # También validar en servidor: una bodega no puede figurar como receptor,
-        # aunque se haya enviado el ID mediante RPC o una vista personalizada.
-        if receiver.es_bodega or receiver == destination:
-            raise UserError(_(
-                'El empleado receptor no puede tener marcada la casilla "Es bodega". '
-                'Seleccione otro empleado del departamento de la bodega.'
-            ))
-        if receiver.department_id != destination.department_id:
-            raise UserError(_(
-                'El empleado receptor debe pertenecer al departamento "%s" de la bodega.'
-            ) % destination.department_id.display_name)
+        if not receiver:
+            raise UserError(_('Ingrese el nombre de la persona que recibió el equipo en la bodega.'))
 
         # Validaciones del lado servidor: no basta con el dominio de la vista.
         # Validar toda la selección ANTES de realizar cualquier escritura.
@@ -108,15 +99,13 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
             raise UserError(_('Los equipos deben pertenecer a la misma empresa.'))
 
         company = self.env['res.company'].browse(next(iter(company_ids)))
-        for employee, label in ((destination, _('bodega')), (receiver, _('empleado receptor'))):
-            if employee.company_id and employee.company_id != company:
-                raise UserError(_(
-                    'El %(label)s "%(employee)s" debe pertenecer a la empresa "%(company)s".'
-                ) % {
-                    'label': label,
-                    'employee': employee.display_name,
-                    'company': company.display_name,
-                })
+        if destination.company_id and destination.company_id != company:
+            raise UserError(_(
+                'La bodega "%(employee)s" debe pertenecer a la empresa "%(company)s".'
+            ) % {
+                'employee': destination.display_name,
+                'company': company.display_name,
+            })
         if destination.department_id.company_id and destination.department_id.company_id != company:
             raise UserError(_(
                 'El departamento de la bodega debe pertenecer a la empresa de los equipos.'
@@ -125,7 +114,8 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
         # Si ya está en esa bodega, sí se permite registrar una NUEVA entrega
         # cuando cambie la persona que recibe. Si es el mismo receptor, omitir.
         to_change = equipment_set.filtered(
-            lambda eq: eq.employee_id != destination or eq.bodega_receptor_ultimo_id != receiver
+            lambda eq: eq.employee_id != destination or
+            (eq.bodega_receptor_ultimo_nombre or eq.bodega_receptor_ultimo_id.display_name or '').strip() != receiver
         )
         if not to_change:
             raise UserError(_(
@@ -140,6 +130,10 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
             previous = equipment.employee_id
             same_bodega = previous == destination
             previous_receiver = equipment.bodega_receptor_ultimo_id if same_bodega else False
+            previous_receiver_name = (
+                equipment.bodega_receptor_ultimo_nombre or
+                (previous_receiver.display_name if previous_receiver else False)
+            ) if same_bodega else False
             # Al cambiar solo el receptor dentro de la misma bodega se conserva
             # el empleado original, importante para el acta de devolución.
             original_employee = (
@@ -157,7 +151,8 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
                 'equipment_assign_to': 'employee',
                 'department_id': False,
                 'bodega_destino_ultima_id': destination.id,
-                'bodega_receptor_ultimo_id': receiver.id,
+                'bodega_receptor_ultimo_id': False,
+                'bodega_receptor_ultimo_nombre': receiver,
                 'bodega_asignado_por_id': user.id,
                 'bodega_asignacion_fecha': now,
             })
@@ -172,14 +167,14 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
                 'previous_employee_id': source_employee.id if source_employee else False,
                 'previous_department_id': source_department.id if source_department else False,
                 'warehouse_employee_id': destination.id,
-                'receiver_employee_id': receiver.id,
+                'receiver_employee_id': False,
                 'previous_receiver_employee_id': previous_receiver.id if previous_receiver else False,
                 'registered_by_id': user.id,
                 'previous_employee_name': source_employee.display_name if source_employee else _('Sin empleado'),
                 'previous_department_name': source_department.display_name if source_department else False,
                 'warehouse_name': destination.display_name,
-                'receiver_name': receiver.display_name,
-                'previous_receiver_name': previous_receiver.display_name if previous_receiver else False,
+                'receiver_name': receiver,
+                'previous_receiver_name': previous_receiver_name,
                 'registered_by_name': user.display_name,
             })
             equipment.message_post(
@@ -188,10 +183,10 @@ class MaintenanceEquipmentBodegaWizard(models.TransientModel):
                        'Registrado por %(user)s.') % {
                     'old': escape(source_employee.display_name if source_employee else _('Sin empleado')),
                     'warehouse': escape(destination.display_name),
-                    'receiver': escape(receiver.display_name),
+                    'receiver': escape(receiver),
                     'previous_receiver': (
-                        _('Receptor anterior: %s. ') % escape(previous_receiver.display_name)
-                        if previous_receiver else ''
+                        _('Receptor anterior: %s. ') % escape(previous_receiver_name)
+                        if previous_receiver_name else ''
                     ),
                     'user': escape(user.display_name),
                 },
