@@ -1,0 +1,218 @@
+import re
+from collections import Counter
+from odoo import api, fields, models, _
+from odoo.exceptions import ValidationError, AccessError, UserError
+from odoo.osv import expression
+
+LEVELS = ['warehouse', 'block', 'sector', 'location']
+GROUP = 'radis_smart_warehouse.'
+
+class WarehouseNode(models.Model):
+    _name = 'radis.warehouse.node'
+    _description = 'Espacio físico RADIS'
+    _order = 'sequence, code, id'
+    _check_company_auto = True
+    _parent_store = True
+
+    name = fields.Char('Nombre', required=True)
+    code = fields.Char('Código', required=True, index=True)
+    level = fields.Selection([('warehouse','Bodega'),('block','Bloque'),('sector','Sector'),('location','Ubicación')], required=True, default='warehouse', string='Nivel')
+    company_id = fields.Many2one('res.company', required=True, default=lambda s:s.env.company, index=True)
+    parent_id = fields.Many2one('radis.warehouse.node', string='Espacio superior', ondelete='restrict', check_company=True, index=True)
+    parent_path = fields.Char(index=True)
+    child_ids = fields.One2many('radis.warehouse.node','parent_id')
+    full_code = fields.Char('Ruta', compute='_compute_full_code', store=True, recursive=True, index=True)
+    sequence = fields.Integer(default=10)
+    grid_x = fields.Integer('Columna', default=1)
+    grid_y = fields.Integer('Fila', default=1)
+    grid_w = fields.Integer('Ancho', default=1)
+    grid_h = fields.Integer('Alto', default=1)
+    note = fields.Text('Referencia física')
+    _sql_constraints = [('path_unique','unique(company_id, full_code)','Ya existe un espacio con esa ruta en esta empresa.')]
+
+    @api.depends('code','parent_id.full_code')
+    def _compute_full_code(self):
+        for rec in self:
+            rec.full_code = (rec.parent_id.full_code + '/' if rec.parent_id else '') + (rec.code or '')
+
+    @api.constrains('level','parent_id','company_id','code','grid_x','grid_y','grid_w','grid_h')
+    def _validate_structure(self):
+        for rec in self:
+            if not re.fullmatch(r'[A-Z0-9_-]{1,24}', rec.code or ''):
+                raise ValidationError(_('Código: use 1 a 24 caracteres A-Z, 0-9, guion o guion bajo.'))
+            idx = LEVELS.index(rec.level)
+            if (idx == 0 and rec.parent_id) or (idx > 0 and (not rec.parent_id or rec.parent_id.level != LEVELS[idx-1] or rec.parent_id.company_id != rec.company_id)):
+                raise ValidationError(_('Respete la jerarquía Bodega / Bloque / Sector / Ubicación y la misma empresa.'))
+            if not all(1 <= v <= 100 for v in (rec.grid_x,rec.grid_y)) or not all(1 <= v <= 12 for v in (rec.grid_w,rec.grid_h)):
+                raise ValidationError(_('Coordenadas 1–100; ancho y alto 1–12.'))
+            if rec.level == 'location':
+                siblings = self.search([('parent_id','=',rec.parent_id.id),('id','!=',rec.id)])
+                if any(rec.grid_x < n.grid_x+n.grid_w and n.grid_x < rec.grid_x+rec.grid_w and rec.grid_y < n.grid_y+n.grid_h and n.grid_y < rec.grid_y+rec.grid_h for n in siblings):
+                    raise ValidationError(_('La ubicación se superpone con otra del mismo sector.'))
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            if 'code' in vals:
+                vals['code'] = (vals['code'] or '').strip().upper()
+        return super().create(vals_list)
+
+    def write(self, vals):
+        if {'parent_id','company_id','level','code'} & vals.keys():
+            for rec in self:
+                if any(vals[k] != (rec[k].id if k in ('parent_id','company_id') else rec[k]) for k in {'parent_id','company_id','level','code'} & vals.keys()):
+                    raise UserError(_('La identidad del espacio es permanente. Cree una nueva ubicación y traslade sus asignaciones.'))
+        return super().write(vals)
+
+    @api.model
+    def _scope(self):
+        self.check_access('read')
+        return [('company_id','=',self.env.company.id)]
+
+    @api.model
+    def dashboard(self):
+        nodes = self.search_read(self._scope(), ['name','code','full_code','level','parent_id','grid_x','grid_y','grid_w','grid_h','note'])
+        A = self.env['radis.warehouse.assignment']
+        groups = A._read_group(self._scope(), ['location_id'], ['__count'])
+        counts = {loc.id: n for loc,n in groups}
+        return {'nodes':nodes, 'counts':counts, 'company':self.env.company.name,
+                'manager':self.env.user.has_group(GROUP+'group_manager'),
+                'operator':self.env.user.has_group(GROUP+'group_operator')}
+
+    @api.model
+    def catalog(self, query='', offset=0, pending=False, product_ids=None):
+        self._scope()
+        P = self.env['product.product']
+        domain = [('company_id','in',[False,self.env.company.id]),('type','!=','service')]
+        query = str(query or '').strip()[:150]
+        if query:
+            domain = expression.AND([domain, expression.OR([[('name','ilike',query)],[('default_code','ilike',query)],[('barcode','ilike',query)],[('categ_id.complete_name','ilike',query)],[('display_name','ilike',query)]])])
+        if pending:
+            assigned = self.env['radis.warehouse.assignment']._read_group(self._scope(),['product_id'],['__count'])
+            domain.append(('id','not in',[p.id for p,n in assigned]))
+        if product_ids is not None:
+            domain.append(('id','in',product_ids[:100]))
+        rows = P.search_read(domain,['display_name','default_code','categ_id','barcode'], offset=max(0,int(offset)),limit=25,order='name,id')
+        groups = self.env['radis.warehouse.assignment']._read_group(self._scope()+[('product_id','in',[p['id'] for p in rows])],['product_id'],['__count'])
+        counts = {p.id:n for p,n in groups}
+        for p in rows:
+            p['count'] = counts.get(p['id'],0)
+        return {'products':rows[:24], 'more':len(rows)>24}
+
+    @api.model
+    def product_locations(self, product_id):
+        self._scope()
+        p = self.env['product.product'].browse(int(product_id)).exists()
+        p.check_access('read')
+        if not p or (p.company_id and p.company_id != self.env.company):
+            return []
+        assignments = self.env['radis.warehouse.assignment'].search(self._scope()+[('product_id','=',p.id)])
+        return [{'id':a.location_id.id,'code':a.location_id.full_code,'name':a.location_id.name,'note':a.location_id.note} for a in assignments]
+
+    @api.model
+    def location_products(self, location_id, offset=0):
+        loc = self._location(location_id)
+        records = self.env['radis.warehouse.assignment'].search(self._scope()+[('location_id','=',loc.id)],offset=max(0,int(offset)),limit=51,order='id')
+        return {'rows':[{'id':a.id,'product_id':a.product_id.id,'name':a.product_id.display_name,'sku':a.product_id.default_code} for a in records[:50]],'more':len(records)>50}
+
+    @api.model
+    def _location(self, location_id):
+        loc = self.browse(int(location_id)).exists()
+        loc.check_access('read')
+        if not loc or loc.level != 'location' or loc.company_id != self.env.company:
+            raise UserError(_('Seleccione una ubicación de la empresa activa.'))
+        return loc
+
+    @api.model
+    def assign(self, location_id, product_ids, source_id=False):
+        loc = self._location(location_id)
+        if not self.env.user.has_group(GROUP+'group_operator'):
+            raise AccessError(_('No tiene permiso para organizar productos.'))
+        ids = list(dict.fromkeys(int(i) for i in product_ids))
+        if not ids or len(ids)>100:
+            raise UserError(_('Seleccione entre 1 y 100 productos.'))
+        source = self._location(source_id) if source_id else self.browse()
+        if source == loc:
+            raise UserError(_('El origen y destino deben ser diferentes.'))
+        A = self.env['radis.warehouse.assignment']
+        source_records = A.search(self._scope()+[('location_id','=',source.id),('product_id','in',ids)]) if source else A.browse()
+        if source and set(source_records.product_id.ids) != set(ids):
+            raise UserError(_('Todos los productos seleccionados deben estar registrados en la ubicación de origen.'))
+        existing = A.search(self._scope()+[('location_id','=',loc.id),('product_id','in',ids)])
+        missing = set(ids)-set(existing.product_id.ids)
+        if missing:
+            A.create([{'location_id':loc.id,'product_id':i} for i in sorted(missing)])
+        if source:
+            source_records.unlink()
+        return len(missing)
+
+    @api.model
+    def remove_assignment(self, assignment_id):
+        self._scope()
+        rec = self.env['radis.warehouse.assignment'].search(self._scope()+[('id','=',int(assignment_id))])
+        if rec:
+            rec.unlink()
+        return True
+
+    @api.model
+    def bulk_locations(self, sector_id, prefix, rows, cols):
+        sector = self.browse(int(sector_id)).exists()
+        sector.check_access('write')
+        if not sector or sector.level != 'sector' or sector.company_id != self.env.company:
+            raise UserError(_('Seleccione un sector de la empresa activa.'))
+        rows,cols = int(rows),int(cols)
+        prefix = str(prefix).strip().upper()
+        if not (1<=rows<=20 and 1<=cols<=20 and rows*cols<=200 and re.fullmatch(r'[A-Z0-9_-]{1,16}',prefix)):
+            raise UserError(_('Use un prefijo válido y hasta 200 posiciones (máximo 20 filas/columnas).'))
+        if sector.child_ids:
+            raise UserError(_('La generación masiva requiere un sector vacío.'))
+        self.create([{'name':f'{prefix}{r*cols+c+1:03d}','code':f'{prefix}{r*cols+c+1:03d}','level':'location','parent_id':sector.id,'company_id':sector.company_id.id,'grid_x':c+1,'grid_y':r+1} for r in range(rows) for c in range(cols)])
+        return rows*cols
+
+class WarehouseAssignment(models.Model):
+    _name = 'radis.warehouse.assignment'
+    _description = 'Asignación física de producto'
+    _order = 'id desc'
+    _check_company_auto = True
+    location_id = fields.Many2one('radis.warehouse.node', required=True, ondelete='restrict', index=True, check_company=True, string='Ubicación')
+    product_id = fields.Many2one('product.product', required=True, ondelete='restrict', index=True, check_company=True, string='Producto')
+    company_id = fields.Many2one('res.company', related='location_id.company_id', store=True, index=True)
+    location_code = fields.Char(related='location_id.full_code', store=True, string='Ruta')
+    _sql_constraints = [('unique_assignment','unique(location_id,product_id)','El producto ya está registrado en esa ubicación.')]
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        for vals in vals_list:
+            loc = self.env['radis.warehouse.node']._location(vals.get('location_id'))
+            p = self.env['product.product'].browse(vals.get('product_id')).exists()
+            p.check_access('read')
+            if not p or not p.active or p.type == 'service' or (p.company_id and p.company_id != loc.company_id):
+                raise ValidationError(_('Producto inválido o de otra empresa.'))
+        records = super().create(vals_list)
+        records._log('assign')
+        return records
+
+    def write(self, vals):
+        raise UserError(_('Para cambiar una asignación, retire la anterior y cree la nueva.'))
+
+    def unlink(self):
+        self.check_access('unlink')
+        if any(a.company_id != self.env.company for a in self):
+            raise AccessError(_('Cambie a la empresa de la asignación antes de retirarla.'))
+        self._log('remove')
+        return super().unlink()
+
+    def _log(self, action):
+        if not self:
+            return
+        self.env['radis.warehouse.history'].sudo().create([{'company_id':a.company_id.id,'product_label':a.product_id.display_name,'location_code':a.location_id.full_code,'event':action,'user_id':self.env.uid} for a in self])
+
+class WarehouseHistory(models.Model):
+    _name = 'radis.warehouse.history'
+    _description = 'Auditoría de ubicación física'
+    _order = 'create_date desc, id desc'
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    product_label = fields.Char('Producto', required=True)
+    location_code = fields.Char('Ubicación', required=True)
+    event = fields.Selection([('assign','Asignado'),('remove','Retirado')],required=True,string='Evento')
+    user_id = fields.Many2one('res.users',string='Usuario',ondelete='set null')
