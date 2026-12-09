@@ -16,15 +16,19 @@ class RdepPortal(http.Controller):
         if not r or not r._identity_ok(): raise NotFound()
         return r
     def _render(self, template, values):
+        # The native portal layout needs the frontend request context.
+        values=dict(values, page_name='rdep', no_breadcrumbs=True)
         response=request.render('radis_rdep_ec.'+template,values)
         response.headers['Cache-Control']='no-store, private'
         response.headers['Referrer-Policy']='no-referrer'
+        response.headers['X-Frame-Options']='DENY'
+        response.headers['Content-Security-Policy']="frame-ancestors 'none'"
         return response
-    @http.route('/my/rdep',type='http',auth='user',website=False,methods=['GET'])
+    @http.route('/my/rdep',type='http',auth='user',website=True,methods=['GET'])
     def index(self,**kw):
         rows=request.env['radis.rdep.declaration'].sudo().search(self._domain()).filtered(lambda r:r._identity_ok())
         return self._render('portal_rdep_index',{'rows':[{'id':r.id,'company':r.company_id.name,'year':r.year,'state':dict(r._fields['state'].selection)[r.state]} for r in rows]})
-    @http.route('/my/rdep/<int:rid>',type='http',auth='user',website=False,methods=['GET','POST'],csrf=True)
+    @http.route('/my/rdep/<int:rid>',type='http',auth='user',website=True,methods=['GET','POST'],csrf=True)
     def form(self,rid,**post):
         r=self._get(rid); error=''
         if request.httprequest.method=='POST':
@@ -46,4 +50,4 @@ class RdepPortal(http.Controller):
                 r.write(vals)
                 return request.redirect('/my/rdep/%s'%rid,code=303)
         data={k:r[k] for k in AMOUNTS+('family_count','family_detail','phone','declaration_kind','galapagos','special_condition')}
-        return self._render('portal_rdep_form',{'rid':r.id,'company':r.company_id.name,'year':r.year,'name':r.employee_id.display_label,'document':r.identity_document,'email':r.email,'candidate_loads':r.employee_id.cargas_sri_candidatas,'data':data,'amounts':LABELS,'editable':r.state=='invited' and r.period_id._portal_is_open(),'state':dict(r._fields['state'].selection)[r.state],'error':error})
+        return self._render('portal_rdep_form',{'rid':r.id,'rdep_company':r.company_id.name,'year':r.year,'rdep_name':r.employee_id.display_label,'document':r.identity_document,'email':r.email,'candidate_loads':r.employee_id.cargas_sri_candidatas,'rdep_data':data,'amounts':LABELS,'editable':r.state=='invited' and r.period_id._portal_is_open(),'rdep_state':dict(r._fields['state'].selection)[r.state],'rdep_error':error})
