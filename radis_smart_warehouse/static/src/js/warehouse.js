@@ -74,6 +74,21 @@ export class WarehouseDashboard extends Component {
     deleteNode(n){this.confirm('Eliminar espacio',`Eliminar ${n.full_code}. Solo se permite si no tiene espacios hijos ni productos asociados.`,async()=>{await this.orm.unlink(MODEL,[n.id]);this.state.form=null;await this.refresh();});}
     openBulk(s){this.state.form=null;this.state.bulk={id:s.id,prefix:'U',rows:2,cols:4};}
     async saveBulk(){await this.run(async()=>{const b=this.state.bulk;await this.call('bulk_locations',[b.id,b.prefix,Number(b.rows),Number(b.cols)]);this.state.bulk=null;await this.refresh();});}
+    onScanKeydown(ev) {
+        if (ev.key !== 'Enter') return;
+        ev.preventDefault();
+        return this.submitScan();
+    }
+    submitScan() { return this.run(() => this.scanCode(this.state.scan)); }
+    async createFirstWarehouse() {
+        await this.setMode('edit');
+        this.openForm();
+    }
+    toggleView() { this.state.view = this.state.view === 'iso' ? 'flat' : 'iso'; }
+    cancelForm() { this.state.form = null; }
+    cancelBulk() { this.state.bulk = null; }
+    cancelMove() { this.state.source = 0; }
+    toggleQR() { this.state.qr = !this.state.qr; }
     async scanCode(raw){const code=String(raw||'').trim();if(!code)return;this.state.scan='';const path=code.replace(/^RADIS:/i,'').toUpperCase();const n=this.state.nodes.find(n=>n.level==='location'&&(n.full_code===path||'RADIS-ID:'+n.id===path));if(n){await this.goLocation(n.id);return;}if(/^RADIS-ID:/i.test(code)){this.notification.add('Ubicación no disponible en la empresa activa.',{type:'warning'});return;}this.limitIds=null;this.state.pending=false;this.state.query=code;this.state.offset=0;await this.search();const exact=this.state.products.filter(p=>p.barcode===code||p.default_code===code);if(exact.length===1){await this.selectProduct(exact[0]);}else{this.notification.add('Revise los resultados del catálogo.',{type:'info'});}}
     async startCamera(){if(!window.BarcodeDetector||!navigator.mediaDevices?.getUserMedia){this.notification.add('Cámara no compatible en este navegador. Use lector USB/Bluetooth o escriba el código.',{type:'warning'});return;}const epoch=++this.cameraEpoch;try{this.state.scanning=true;const stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'}},audio:false});if(epoch!==this.cameraEpoch){stream.getTracks().forEach(t=>t.stop());return;}this.stream=stream;const detector=new window.BarcodeDetector();const loop=async()=>{if(epoch!==this.cameraEpoch)return;try{const video=this.video.el;if(video){if(!video.srcObject){video.srcObject=stream;await video.play();}if(video.readyState>=2){const results=await detector.detect(video);if(results.length){this.stopCamera();await this.scanCode(results[0].rawValue);return;}}}}catch(e){this.stopCamera();this.error(e);return;}this.cameraTimer=setTimeout(loop,250);};await loop();}catch(e){this.stopCamera();this.error(e);}}
     stopCamera(){++this.cameraEpoch;clearTimeout(this.cameraTimer);this.stream?.getTracks().forEach(t=>t.stop());this.stream=null;this.state.scanning=false;}

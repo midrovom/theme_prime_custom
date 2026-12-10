@@ -1,5 +1,10 @@
 # RADIS Smart Warehouse R1 — Odoo 18 Community
-Versión 18.0.1.0.0 · Localizador físico, no inventario.
+Versión 18.0.1.0.1 (R1.1) · Localizador físico, no inventario.
+
+## Actualización R1.1 sobre R1 instalado
+- Corrige `OwlError: Failed to compile template ... Unexpected token '{'`: el manejador Enter se traslada al componente JavaScript. Otras mutaciones de estado y la creación inicial también usan métodos del componente. Se simplifica el SVG de pallets para no generar bloques dinámicos internos.
+- No cambia modelos, permisos ni registros. No desinstale R1: haga respaldo, sustituya los archivos de la carpeta existente `radis_smart_warehouse`, reinicie Odoo y pulse Actualizar en Aplicaciones (o use `-u radis_smart_warehouse` con el servicio detenido, como se indica abajo). Recargue el navegador con Ctrl+F5. Si persiste, active modo desarrollador con activos y regenere los paquetes de activos desde el menú de depuración si está disponible.
+- Validación de R1.1: sintaxis JS y XML, reproducción del error con el código generado del registro y prueba aislada de los nuevos métodos. No se ejecutó una instancia real de Odoo ni su compilador OWL.
 
 ## Instalación
 1. Haga respaldo de base de datos y filestore. Pruebe primero en una copia de la base.
