@@ -92,7 +92,7 @@ class WarehouseNode(models.Model):
     @api.model
     def _assignment_scope(self, control_id=False):
         control = self._control(control_id)
-        return self._scope() + ([('control_id','=',control.id)] if control else [])
+        return self._scope() + ([('location_id.physical_root_id','=',control.physical_root_id.id)] if control else [])
 
     @api.model
     def dashboard(self, control_id=False):
@@ -126,6 +126,13 @@ class WarehouseNode(models.Model):
         return {'products':rows[:24], 'more':len(rows)>24}
 
     @api.model
+    def _shared_control_labels(self):
+        labels = {}
+        for control in self.env['radis.warehouse.control'].search(self._scope()):
+            labels.setdefault(control.physical_root_id.id, []).append(control.code)
+        return {root: ', '.join(codes) for root, codes in labels.items()}
+
+    @api.model
     def product_locations(self, product_id, control_id=False):
         scope = self._assignment_scope(control_id)
         p = self.env['product.product'].browse(int(product_id)).exists()
@@ -133,13 +140,15 @@ class WarehouseNode(models.Model):
         if not p or (p.company_id and p.company_id != self.env.company):
             return []
         assignments = self.env['radis.warehouse.assignment'].search(scope+[('product_id','=',p.id)])
-        return [{'id':a.location_id.id,'assignment_id':a.id,'code':a.location_id.full_code,'name':a.location_id.name,'note':a.location_id.note,'control_id':a.control_id.id,'control_name':a.control_id.display_name} for a in assignments]
+        shared = self._shared_control_labels()
+        return [{'id':a.location_id.id,'assignment_id':a.id,'code':a.location_id.full_code,'name':a.location_id.name,'note':a.location_id.note,'shared_controls':shared.get(a.location_id.physical_root_id.id, '')} for a in assignments]
 
     @api.model
     def location_products(self, location_id, offset=0, control_id=False):
         loc = self._location(location_id)
         records = self.env['radis.warehouse.assignment'].search(self._assignment_scope(control_id)+[('location_id','=',loc.id)],offset=max(0,int(offset)),limit=51,order='id')
-        return {'rows':[{'id':a.id,'product_id':a.product_id.id,'name':a.product_id.display_name,'sku':a.product_id.default_code,'control_name':a.control_id.display_name} for a in records[:50]],'more':len(records)>50}
+        shared = self._shared_control_labels().get(loc.physical_root_id.id, '')
+        return {'rows':[{'id':a.id,'product_id':a.product_id.id,'name':a.product_id.display_name,'sku':a.product_id.default_code,'shared_controls':shared} for a in records[:50]],'more':len(records)>50}
 
     @api.model
     def _location(self, location_id):
@@ -175,7 +184,7 @@ class WarehouseNode(models.Model):
         if missing:
             A.create([{'location_id':loc.id,'product_id':i,'control_id':control.id} for i in sorted(missing)])
         if source:
-            source_records.unlink()
+            source_records.with_context(radis_origin_control_id=control.id).unlink()
         return len(missing)
 
     @api.model
@@ -183,8 +192,8 @@ class WarehouseNode(models.Model):
         control = self._control(control_id, required=True)
         rec = self.env['radis.warehouse.assignment'].search(self._assignment_scope(control.id)+[('id','=',int(assignment_id))])
         if not rec:
-            raise UserError(_('La asignación no existe en la bodega de control seleccionada.'))
-        rec.unlink()
+            raise UserError(_('La asignación no existe en el espacio físico de la bodega seleccionada.'))
+        rec.with_context(radis_origin_control_id=control.id).unlink()
         return True
 
     @api.model
@@ -246,19 +255,27 @@ class WarehouseAssignment(models.Model):
     _description = 'Asignación física de producto'
     _order = 'id desc'
     _check_company_auto = True
-    control_id = fields.Many2one('radis.warehouse.control', required=True, ondelete='restrict', index=True, check_company=True, string='Bodega de control')
+    # Provenance only. Never used as the identity or scope of a physical assignment.
+    control_id = fields.Many2one('radis.warehouse.control', ondelete='set null', index=True, check_company=True, string='Bodega de registro inicial')
     location_id = fields.Many2one('radis.warehouse.node', required=True, ondelete='restrict', index=True, check_company=True, string='Ubicación')
     product_id = fields.Many2one('product.product', required=True, ondelete='restrict', index=True, check_company=True, string='Producto')
     company_id = fields.Many2one('res.company', related='location_id.company_id', store=True, index=True)
     location_code = fields.Char(related='location_id.full_code', store=True, string='Ruta')
-    _sql_constraints = [('unique_control_assignment','unique(control_id,location_id,product_id)','El producto ya está registrado en esa ubicación de la bodega de control.')]
+    physical_root_id = fields.Many2one(related='location_id.physical_root_id', store=True, index=True, string='Galpón compartido')
+    shared_control_ids = fields.Many2many('radis.warehouse.control', compute='_compute_shared_controls', string='Bodegas asociadas')
+
+    @api.depends('physical_root_id.control_ids')
+    def _compute_shared_controls(self):
+        for a in self:
+            a.shared_control_ids = a.physical_root_id.control_ids
+    _sql_constraints = [('unique_physical_assignment','unique(location_id,product_id)','El producto ya está registrado en esta ubicación física compartida.')]
 
     @api.model_create_multi
     def create(self, vals_list):
         for vals in vals_list:
             loc = self.env['radis.warehouse.node']._location(vals.get('location_id'))
-            control = self.env['radis.warehouse.node']._control(vals.get('control_id'), required=True)
-            if loc.physical_root_id != control.physical_root_id:
+            control = self.env['radis.warehouse.node']._control(vals.get('control_id'))
+            if control and loc.physical_root_id != control.physical_root_id:
                 raise ValidationError(_('La ubicación no pertenece al galpón de la bodega de control.'))
             p = self.env['product.product'].browse(vals.get('product_id')).exists()
             p.check_access('read')
@@ -275,21 +292,28 @@ class WarehouseAssignment(models.Model):
         self.check_access('unlink')
         if any(a.company_id != self.env.company for a in self):
             raise AccessError(_('Cambie a la empresa de la asignación antes de retirarla.'))
-        self._log('remove')
+        origin = self.env['radis.warehouse.node']._control(self.env.context.get('radis_origin_control_id'))
+        if origin and any(a.location_id.physical_root_id != origin.physical_root_id for a in self):
+            raise ValidationError(_('La bodega de operación no pertenece al galpón de la asignación.'))
+        self._log('remove', origin)
         return super().unlink()
 
-    def _log(self, action):
+    def _log(self, action, origin=None):
         if not self:
             return
-        self.env['radis.warehouse.history'].sudo().create([{'company_id':a.company_id.id,'product_label':a.product_id.display_name,'location_code':a.location_id.full_code,'control_id':a.control_id.id,'control_label':a.control_id.display_name,'event':action,'user_id':self.env.uid} for a in self])
+        vals = []
+        for a in self:
+            control = a.control_id if action == 'assign' else origin
+            vals.append({'company_id':a.company_id.id,'product_label':a.product_id.display_name,'location_code':a.location_id.full_code,'control_id':control.id if control else False,'control_label':control.display_name if control else _('Sin bodega de operación'),'event':action,'user_id':self.env.uid})
+        self.env['radis.warehouse.history'].sudo().create(vals)
 
 class WarehouseHistory(models.Model):
     _name = 'radis.warehouse.history'
     _description = 'Auditoría de ubicación física'
     _order = 'create_date desc, id desc'
     company_id = fields.Many2one('res.company', required=True, index=True)
-    control_id = fields.Many2one('radis.warehouse.control', string='Bodega de control', ondelete='set null', index=True)
-    control_label = fields.Char('Bodega registrada')
+    control_id = fields.Many2one('radis.warehouse.control', string='Bodega de operación', ondelete='set null', index=True)
+    control_label = fields.Char('Bodega de operación')
     product_label = fields.Char('Producto', required=True)
     location_code = fields.Char('Ubicación', required=True)
     event = fields.Selection([('assign','Asignado'),('remove','Retirado')],required=True,string='Evento')

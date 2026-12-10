@@ -54,23 +54,45 @@ class TestWarehouse(TransactionCase):
         with self.assertRaises(AccessError):
             self.N.with_user(user).assign(self.loc.id,[self.product.id],control_id=self.control.id)
 
-    def test_shared_layout_independent_controls(self):
-        self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id)
-        self.N.assign(self.loc.id,[self.product.id],control_id=self.other.id)
-        self.assertEqual(len(self.N.product_locations(self.product.id)),2)
-        self.assertEqual(len(self.N.product_locations(self.product.id,self.control.id)),1)
+    def test_shared_layout_and_assignments(self):
+        self.assertEqual(self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id),1)
+        self.assertEqual(self.N.assign(self.loc.id,[self.product.id],control_id=self.other.id),0)
+        rows=self.N.product_locations(self.product.id)
+        self.assertEqual(len(rows),1)
+        self.assertEqual(self.N.product_locations(self.product.id,self.control.id),rows)
+        self.assertEqual(self.N.product_locations(self.product.id,self.other.id),rows)
         self.assertEqual(self.N.dashboard(self.control.id)['counts'][self.loc.id],1)
-        self.assertEqual(self.N.dashboard()['counts'][self.loc.id],2)
-        self.assertEqual(len(self.N.location_products(self.loc.id)['rows']),2)
-        self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.control.id)
-        self.assertEqual(self.N.product_locations(self.product.id,self.other.id)[0]['id'],self.loc.id)
-        self.assertEqual(self.N.product_locations(self.product.id,self.control.id)[0]['id'],self.dest.id)
-        other_row=self.A.search([('control_id','=',self.other.id),('product_id','=',self.product.id)])
+        self.assertEqual(self.N.dashboard(self.other.id)['counts'][self.loc.id],1)
+        self.assertEqual(self.N.dashboard()['counts'][self.loc.id],1)
+        self.assertEqual(len(self.N.location_products(self.loc.id,control_id=self.other.id)['rows']),1)
+        # New control inherits existing physical records immediately.
+        third=self.env['radis.warehouse.control'].create({'name':'Third','code':'TEST-D','physical_root_id':self.wh.id})
+        self.assertEqual(self.N.product_locations(self.product.id,third.id)[0]['id'],self.loc.id)
+        self.assertFalse(self.N.catalog('RADIS-TEST',pending=True,control_id=third.id)['products'])
+        # Move from the other control and see the result in every alias.
+        self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.other.id)
+        for control in (self.control,self.other,third):
+            self.assertEqual(self.N.product_locations(self.product.id,control.id)[0]['id'],self.dest.id)
+        a=self.A.search([('product_id','=',self.product.id)])
+        self.assertEqual(len(a),1)
+        self.assertEqual(set(a.shared_control_ids.ids),set((self.control | self.other | third).ids))
+        self.N.remove_assignment(a.id,self.control.id)
+        for control in (self.control,self.other,third):
+            self.assertFalse(self.N.product_locations(self.product.id,control.id))
+        history=self.env['radis.warehouse.history'].search([('product_label','ilike','RADIS-TEST')],order='id')
+        self.assertEqual(history.mapped('event'),['assign','assign','remove','remove'])
+        self.assertEqual([h.control_id.id for h in history],[self.control.id,self.other.id,self.other.id,self.control.id])
+
+    def test_separate_physical_root(self):
+        self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id)
+        root=self.N.create({'name':'Separate','code':'TESTW3','level':'warehouse'})
+        other=self.env['radis.warehouse.control'].create({'name':'Separate','code':'TEST-E','physical_root_id':root.id})
+        self.assertFalse(self.N.product_locations(self.product.id,other.id))
+        self.assertFalse(self.N.location_products(self.loc.id,control_id=other.id)['rows'])
+        self.assertFalse(self.N.dashboard(other.id)['counts'])
+        row=self.A.search([('product_id','=',self.product.id)])
         with self.assertRaises(UserError):
-            self.N.remove_assignment(other_row.id,self.control.id)
-        self.N.remove_assignment(other_row.id,self.other.id)
-        self.assertFalse(self.N.product_locations(self.product.id,self.other.id))
-        self.assertTrue(self.N.product_locations(self.product.id,self.control.id))
+            self.N.remove_assignment(row.id,other.id)
 
     def test_requires_control_and_matching_root(self):
         with self.assertRaises(UserError):

@@ -17,5 +17,8 @@
 .rw-app .rw-control-filter { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px; margin-bottom:14px; border:1px solid #355467; background:#142c3d; border-radius:10px; }
 .rw-app .rw-control-filter > div { display:flex; flex-direction:column; }
 .rw-app .rw-control-filter small { color:#81b9c3; font-size:10px; letter-spacing:1px; }
-.rw-app .rw-control-filter select { flex:1 1 170px; min-width:0; max-width:100%; color:#e3f3f4; background:#203e50; border:1px solid #4a6b7b; padding:9px; border-radius:6px; }
+.rw-app .rw-control-filter select.rw-control-select { flex:1 1 170px; min-width:0; max-width:100%; color-scheme:light; color:#142c3d !important; -webkit-text-fill-color:#142c3d !important; background-color:#ffffff !important; border:1px solid #7499ad; padding:9px; border-radius:6px; font-weight:600; opacity:1; }
+.rw-app .rw-control-filter select.rw-control-select option, .rw-app .rw-control-filter select.rw-control-select optgroup { color:#142c3d !important; -webkit-text-fill-color:#142c3d !important; background-color:#ffffff !important; }
+.rw-app .rw-control-filter select.rw-control-select:focus { outline:2px solid #55e1bd; outline-offset:2px; }
+.rw-app .rw-shared-info { color:#b9f9e6; background:#16403e; border:1px solid #32665e; border-radius:8px; padding:9px 11px; margin:0 0 12px; font-size:12px; }
 .rw-app .rw-control-name { color:#5eead4 !important; }

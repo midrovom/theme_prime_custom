@@ -1,14 +1,17 @@
-# RADIS Smart Warehouse R1.2 — Odoo 18 Community
-Versión 18.0.1.1.0 · Localizador físico, no inventario.
+# RADIS Smart Warehouse R1.3 — Odoo 18 Community
+Versión 18.0.1.2.0 · Localizador físico compartido, no inventario.
 
-## R1.2 — Galpones compartidos y bodegas de control
-- Actualice el módulo existente; no lo desinstale. El proceso de migración crea una bodega de control por cada galpón de R1/R1.1 y vincula las asignaciones existentes por su ruta y empresa. No copia ubicaciones, ni cambia sus IDs ni los QR. Se reemplaza la restricción de unicidad para incluir la bodega de control. El historial antiguo se identifica por la ruta cuando existe su galpón; si no, se conserva como registro anterior sin bodega identificada.
-- Configuración > Espacios físicos agrupados: agrupación por galpón y nivel. Abra un galpón para consultar las bodegas vinculadas.
-- Configuración > Bodegas de control: cree una o más bodegas administrativas, con código propio, que apunten al mismo galpón. La distribución se mantiene una sola vez. En esta versión cada bodega de control tiene un galpón y comparte su mapa completo; solo se admite compartir dentro de la misma empresa de Odoo. No se crean bodegas nativas de Inventario.
-- En el Centro de control, el selector Todas las bodegas permite localizar globalmente, mostrando la bodega junto con cada registro. Para organizar, seleccione una bodega de control concreta. El catálogo, registros, pendientes y reubicaciones respetan el filtro. La etiqueta QR identifica el espacio físico común. La misma combinación producto/ubicación puede existir en dos bodegas, de forma independiente.
-- Los permisos siguen siendo por rol y empresa, no por bodega individual. No se permiten reubicaciones entre bodegas de control desde la operación de traslado: registre y retire las relaciones por separado.
-- Haga respaldo de base y filestore antes de actualizar y pruebe en una copia. No se ejecutó migración real ni instalación Odoo en este entorno.
+## R1.3 — Un registro físico, múltiples bodegas administrativas
+- Configure ABS y CDT en Configuración > Bodegas de control y asigne a ambas exactamente el mismo registro de Galpón compartido. Se utiliza la identidad del galpón, no la coincidencia de nombres. Dentro de la misma empresa de Odoo.
+- Asignar desde ABS, consultar desde CDT: mismo producto, ubicación y registro. Una bodega nueva asociada al galpón ve automáticamente los registros existentes. No se copian ni sincronizan filas: hay una única relación producto/ubicación física.
+- Los filtros de catálogo, productos pendientes, conteos, ubicación, búsqueda y asignaciones se aplican al galpón de la bodega elegida. En Todas las bodegas, cada ubicación física se cuenta una sola vez. Galpones distintos mantienen registros independientes.
+- Reubicar o retirar desde cualquiera de las bodegas afecta el registro común. Las confirmaciones advierten de este efecto. El historial conserva la bodega desde la cual se hizo cada operación. La bodega original del registro queda como dato de procedencia, no de propiedad.
+- El selector de bodega ahora usa texto oscuro sobre fondo blanco explícito, incluidas las opciones, con un borde de foco visible. Se mantiene el mapa al cambiar entre bodegas del mismo galpón.
+- La lista Asignaciones se agrupa por galpón e indica las bodegas vinculadas. La definición de espacios físicos sigue agrupada por galpón y nivel.
+- Para asignar, retirar o reubicar desde el centro de control todavía se selecciona una bodega concreta, para auditoría. Todas las bodegas es solo consulta.
 
+## Actualización desde R1.2
+Haga respaldo de la base y filestore. Sustituya la carpeta del módulo, reinicie Odoo y actualice (no desinstale). La migración R1.3 consolida duplicados exactos de producto/ubicación, conservando el ID más antiguo de cada par; las diferentes ubicaciones de un mismo producto se mantienen y no se modifica la tabla de auditoría. No cambia IDs de espacios ni códigos QR. Si ABS y CDT están en galpones diferentes, no se fusionan automáticamente: deben apuntar al mismo galpón para compartir. La actualización no modifica stock. Se mantiene el control multiempresa de las versiones anteriores.
 
 ## Actualización R1.1 sobre R1 instalado
 - Corrige `OwlError: Failed to compile template ... Unexpected token '{'`: el manejador Enter se traslada al componente JavaScript. Otras mutaciones de estado y la creación inicial también usan métodos del componente. Se simplifica el SVG de pallets para no generar bloques dinámicos internos.
@@ -36,22 +39,22 @@ Para una actualización posterior, cambie `-i` por `-u`. Si el comando falla, re
 - Las secciones y pasillos son representaciones referenciales, no un plano arquitectónico a escala. No incluye motor 3D ni dibujo libre de puertas/columnas. Puede registrar referencias físicas en cada espacio.
 
 ## Operación
-- Localizar: busque por nombre, código interno, código de barras o categoría. Seleccione la tarjeta con la foto existente de Odoo. El mapa resalta ubicaciones del producto seleccionado y muestra resultados de acuerdo con el filtro de bodega, o todos los galpones en consulta global. También puede entrar desde el botón Ubicaciones de la ficha de producto/variante.
+- Localizar: busque por nombre, código interno, código de barras o categoría. Seleccione la tarjeta con la foto existente de Odoo. El mapa resalta ubicaciones del producto seleccionado y muestra los registros físicos comunes de acuerdo con el galpón asociado a la bodega, o todos los galpones en consulta global. También puede entrar desde el botón Ubicaciones de la ficha de producto/variante.
 - Organizar: seleccione una bodega de control y hasta 100 productos (selección múltiple), luego ubicación destino y Asignar aquí. En escritorio también puede arrastrar una tarjeta al mapa y confirmar. En selección múltiple se resaltan las ubicaciones del último producto enfocado.
-- Reubicar: seleccione el origen, pulse Reubicar, seleccione productos registrados allí desde su listado, navegue al destino y confirme. La operación retira solo las relaciones seleccionadas del origen. Las otras ubicaciones no cambian.
-- Retirar: en Organizar, pulse el icono de papelera de una relación existente y confirme.
+- Reubicar: seleccione el origen, pulse Reubicar, seleccione productos registrados allí desde su listado, navegue al destino y confirme. La operación retira solo las relaciones seleccionadas del origen para todas las bodegas que comparten ese galpón. Las otras ubicaciones no cambian.
+- Retirar: en Organizar, pulse el icono de papelera de una relación existente y confirme. Se retira la relación física común.
 - Etiquetas: seleccione una ubicación, pulse Etiqueta > Imprimir. Odoo genera un QR real con `RADIS-ID:<id>`; corresponde a la base en la que se imprimió. No mezcle etiquetas de distintas bases. Los códigos escritos y lectores USB/Bluetooth se introducen en la barra Escanear y se confirman con Enter. La cámara requiere HTTPS, permiso de cámara y navegador con BarcodeDetector (por ejemplo algunos Chromium Android). Si no está disponible, use lector físico o código manual. No se incluye librería de escaneo alternativa para Safari/iOS en R1.
 - Menús Asignaciones e Historial: consultas y auditoría por empresa. No se permite editar el historial a través de los permisos normales del módulo.
 
 ## Diseño y alcance
 - Usa `product.product` (variante individual), imágenes `image_256` mediante `/web/image`, sin copiar fotos. No incluye servicios en el catálogo. Pagina de 24 productos y 50 relaciones por ubicación. Sin reconocimiento de imágenes por IA.
-- `radis.warehouse.node`: jerarquía de cuatro niveles con empresa, código de ruta y geometría de cuadrícula. `radis.warehouse.assignment`: relación única bodega de control/producto/ubicación. `radis.warehouse.history`: registro de asignaciones/retiros, usuario y fecha; una reubicación se registra como asignación y retiro.
+- `radis.warehouse.node`: jerarquía de cuatro niveles con empresa, código de ruta y geometría de cuadrícula. `radis.warehouse.assignment`: relación única producto/ubicación física. `radis.warehouse.history`: registro de asignaciones/retiros, usuario y fecha; una reubicación se registra como asignación y retiro.
 - No depende de `stock`; no escribe `stock.quant`, `stock.move`, `stock.location`, costos o cantidades. Una posición sin asignaciones no es necesariamente libre. La ubicación es declarativa; requiere actualización humana para mantenerla correcta.
 - R2: vincular ubicaciones físicas a `stock.location`, cantidades y transferencias internas según diseño futuro. La relación de fase 1 no representa stock.
 - No crea datos de ejemplo en producción. Compatible por diseño con Odoo 18 estándar. Personalizaciones de catálogo y vistas pueden requerir ajustes.
 
 ## Validación y pruebas
-En R1.2 se verificó sintaxis Python, XML bien formado, JavaScript con Node, existencia de archivos del manifiesto y estructura del CSV de permisos. Se ampliaron las pruebas TransactionCase para cubrir galpón compartido, aislamiento de asignaciones por control y rechazo de ubicaciones fuera del galpón. No se ejecutaron esas pruebas Odoo ni la migración en una base real. No se dispuso de servidor Odoo/PostgreSQL para instalar, compilar assets OWL en ejecución ni probar permisos o cámara reales. Se incluyen pruebas Odoo TransactionCase para ejecutar en una base de pruebas:
+En R1.3 se verificó sintaxis Python, XML bien formado, JavaScript con Node, existencia de archivos del manifiesto y estructura del CSV de permisos. También se probó el contraste del selector y sus opciones en Chromium aislado, el cambio de bodega en JavaScript aislado y el filtro de galpón físico con objetos de prueba, sin ejecutar Odoo. Se incluyen pruebas TransactionCase para cubrir herencia automática, asignaciones únicas, cambios desde cualquier bodega, auditoría y aislamiento entre galpones. No se ejecutaron esas pruebas Odoo ni la migración en una base real. No se dispuso de servidor Odoo/PostgreSQL para instalar, compilar assets OWL en ejecución ni probar permisos o cámara reales. Se incluyen pruebas Odoo TransactionCase para ejecutar en una base de pruebas:
 
 ```bash
 sudo -u odoo /RUTA/venv/bin/python /RUTA/odoo-bin -c /etc/odoo.conf -d BD_PRUEBAS -i radis_smart_warehouse --test-enable --test-tags /radis_smart_warehouse --stop-after-init

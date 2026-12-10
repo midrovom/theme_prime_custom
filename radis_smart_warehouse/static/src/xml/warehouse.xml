@@ -31,11 +31,12 @@
     <main class="rw-panel rw-map-panel">
       <div class="rw-control-filter">
         <div><small>CONTROL ADMINISTRATIVO</small><strong>Bodega de control</strong></div>
-        <select t-if="state.mode!=='edit'" t-att-disabled="state.busy" t-on-change="changeControl" aria-label="Bodega de control"><option value="0" t-att-selected="!state.control">Todas las bodegas (consulta)</option><option t-foreach="state.controls" t-as="c" t-key="c.id" t-att-value="c.id" t-att-selected="state.control===c.id" t-esc="c.code+' · '+c.name+' / '+c.physical_root_id[1]"/></select>
-        <span t-if="state.mode==='edit'" class="rw-hint">Edite una sola distribución para todas sus bodegas.</span>
+        <select class="rw-control-select" t-if="state.mode!=='edit'" t-att-disabled="state.busy" t-on-change="changeControl" aria-label="Bodega de control"><option value="0" t-att-selected="!state.control">Todas las bodegas (consulta)</option><option t-foreach="state.controls" t-as="c" t-key="c.id" t-att-value="c.id" t-att-selected="state.control===c.id" t-esc="c.code+' · '+c.name+' / '+c.physical_root_id[1]"/></select>
+        <span t-if="state.mode==='edit'" class="rw-hint">Edite una sola distribución y localización para todas sus bodegas.</span>
         <button t-if="state.manager" class="rw-chip" t-on-click="openControls"><i class="fa fa-cog"/> Configurar bodegas</button>
       </div>
-      <p t-if="state.mode==='assign' and !state.control" class="rw-hint">Seleccione una bodega de control para asignar, retirar o reubicar productos. Todas es solo consulta.</p>
+      <p t-if="sharedControls and state.mode!=='edit'" class="rw-shared-info"><i class="fa fa-link"/> <strong>Ubicaciones compartidas:</strong> <t t-esc="sharedControls"/>. Los cambios aplican a todas estas bodegas.</p>
+      <p t-if="state.mode==='assign' and !state.control" class="rw-hint">Seleccione una bodega para registrar la operación. La ubicación será común a todas las bodegas del galpón. Todas es solo consulta.</p>
       <div class="rw-section-title"><div><small>02 / MAPA DIGITAL</small><h2>Galpones</h2></div><div class="rw-inline"><button class="rw-chip" t-on-click="toggleView" t-esc="state.view==='iso'?'Vista 2D':'Vista 3D'"/><button t-if="state.mode==='edit'" class="rw-btn" t-on-click="()=>this.openForm()"><i class="fa fa-plus"/> Galpón</button></div></div>
       <div class="rw-warehouses"><div t-foreach="warehouses" t-as="w" t-key="w.id" class="rw-warehouse-wrap"><button t-att-class="state.wh===w.id?'rw-warehouse active':'rw-warehouse'" t-on-click="()=>this.selectWarehouse(w.id)"><i class="fa fa-building-o"/><span><strong t-esc="w.name"/><small t-esc="w.code"/></span><b t-if="matchCount(w)" t-esc="matchCount(w)"/></button><button t-if="state.mode==='edit'" class="rw-mini" t-on-click="()=>this.editNode(w)"><i class="fa fa-pencil"/></button></div></div>
       <div t-if="!warehouses.length" class="rw-blank"><i class="fa fa-building-o"/><h3>Configure su primer galpón</h3><p>El mapa se genera a partir de la estructura física. No se crean productos ni movimientos de inventario.</p><button t-if="state.manager" class="rw-btn" t-on-click="createFirstWarehouse">Crear galpón</button></div>
@@ -79,7 +80,7 @@
         <div t-if="focusProduct" class="rw-focus"><img t-att-src="photo(focusProduct.id)" alt="Producto seleccionado"/><div><small t-esc="focusProduct.default_code||''"/><strong t-esc="focusProduct.display_name"/><span t-esc="state.locations.length+' registros de ubicación'"/></div></div>
         <div t-if="state.selected.length>1" class="rw-hint" t-esc="state.selected.length+' productos seleccionados'"/>
         <div t-if="state.source" class="rw-move"><strong>Reubicación</strong><span t-esc="'Origen: '+(node(state.source) ? node(state.source).full_code : '')"/><button class="rw-chip" t-on-click="cancelMove">Cancelar traslado</button></div>
-        <div t-if="focusProduct" class="rw-results"><button t-foreach="state.locations" t-as="r" t-key="r.assignment_id" class="rw-result" t-on-click="()=>this.goLocation(r.id)"><i class="fa fa-map-marker"/><span><strong t-esc="r.code"/><small t-esc="r.name"/><small class="rw-control-name" t-esc="r.control_name"/></span><i class="fa fa-angle-right"/></button><p t-if="!state.locations.length" class="rw-hint">Producto pendiente de ubicación.</p></div>
+        <div t-if="focusProduct" class="rw-results"><button t-foreach="state.locations" t-as="r" t-key="r.assignment_id" class="rw-result" t-on-click="()=>this.goLocation(r.id)"><i class="fa fa-map-marker"/><span><strong t-esc="r.code"/><small t-esc="r.name"/><small class="rw-control-name" t-esc="r.shared_controls ? 'Bodegas: '+r.shared_controls : 'Ubicación física'"/></span><i class="fa fa-angle-right"/></button><p t-if="!state.locations.length" class="rw-hint">Producto pendiente de ubicación.</p></div>
         <div t-if="!focusProduct" class="rw-hint">Seleccione un producto del catálogo para iluminar sus ubicaciones.</div>
       </t>
       <div class="rw-location" t-if="location">
@@ -88,12 +89,12 @@
         <div t-if="state.qr" class="rw-qr"><img t-att-src="qrUrl(location)" alt="QR de ubicación"/><button class="rw-btn" t-on-click="printQR"><i class="fa fa-print"/> Imprimir</button></div>
         <button t-if="state.mode==='assign'" class="rw-btn rw-assign" t-att-disabled="!state.control or !selectedIds.length or state.busy or state.loc===state.source" t-on-click="assign"><i class="fa fa-check"/> <t t-esc="state.source?'Confirmar reubicación':'Asignar aquí'"/> (<t t-esc="selectedIds.length"/>)</button>
         <h4>Productos registrados</h4><p t-if="!state.rows.length" class="rw-hint">No hay asignaciones.</p>
-        <div t-foreach="state.rows" t-as="r" t-key="r.id" class="rw-location-product"><button class="rw-row-product" t-on-click="()=>this.selectRow(r)"><img t-att-src="photo(r.product_id)" loading="lazy" alt="Producto"/><span><small t-esc="r.sku||''"/><strong t-esc="r.name"/><small class="rw-control-name" t-esc="r.control_name"/></span></button><button t-if="state.mode==='assign' and state.control" class="rw-mini" title="Retirar asignación" t-on-click="()=>this.remove(r)"><i class="fa fa-trash-o"/></button></div>
+        <div t-foreach="state.rows" t-as="r" t-key="r.id" class="rw-location-product"><button class="rw-row-product" t-on-click="()=>this.selectRow(r)"><img t-att-src="photo(r.product_id)" loading="lazy" alt="Producto"/><span><small t-esc="r.sku||''"/><strong t-esc="r.name"/><small class="rw-control-name" t-esc="r.shared_controls ? 'Bodegas: '+r.shared_controls : 'Ubicación física'"/></span></button><button t-if="state.mode==='assign' and state.control" class="rw-mini" title="Retirar asignación" t-on-click="()=>this.remove(r)"><i class="fa fa-trash-o"/></button></div>
         <div class="rw-pages" t-if="state.locOffset or state.locMore"><button class="rw-chip" t-att-disabled="!state.locOffset" t-on-click="()=>this.locationPage(-1)">Anterior</button><button class="rw-chip" t-att-disabled="!state.locMore" t-on-click="()=>this.locationPage(1)">Siguiente</button></div>
       </div>
     </aside>
   </div>
-  <footer class="rw-footer">RADIS Smart Warehouse · R1.2 · Registro físico independiente del inventario</footer>
+  <footer class="rw-footer">RADIS Smart Warehouse · R1.3 · Registro físico compartido independiente del inventario</footer>
 </div>
 </t>
 </templates>
