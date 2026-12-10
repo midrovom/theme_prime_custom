@@ -197,3 +197,28 @@ class TestWarehouse(TransactionCase):
         self.assertEqual({r['id'] for r in self.N.product_locations(self.product.id)},set((self.dest|l3|l4).ids))
         self.assertEqual(self.N.area_products(self.wh.id)['distinct'],1)
         self.assertEqual(self.N.area_products(self.wh.id)['assignments'],2)
+
+    def test_dashboard_sku_metrics_for_shared_and_separate_roots(self):
+        p2 = self.env['product.product'].create({'name':'RADIS second metric tile','default_code':'METRIC-2','type':'consu'})
+        self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id)
+        self.N.assign(self.dest.id,[self.product.id,p2.id],control_id=self.other.id)
+        self.assertEqual(self.N.assign(self.loc.id,[self.product.id],control_id=self.other.id),0)
+        s2 = self.N.create({'name':'Empty sector','code':'METRIC-S','level':'sector','parent_id':self.block.id})
+        l2 = self.N.create({'name':'Empty location','code':'METRIC-U','level':'location','parent_id':s2.id})
+        expected = {'distinct':2,'assignments':3,'registered':2,'locations':3}
+        for control in (self.control,self.other):
+            d = self.N.dashboard(control.id)
+            self.assertEqual(d['scopeTotals'],expected)
+            self.assertEqual(d['areaMetrics'][self.wh.id],expected)
+            self.assertEqual(d['areaMetrics'][self.sector.id],dict(expected,locations=2))
+            self.assertEqual(d['areaMetrics'][l2.id],{'distinct':0,'assignments':0,'registered':0,'locations':1})
+        root = self.N.create({'name':'Second root','code':'METRIC-W','level':'warehouse'})
+        block = self.N.create({'name':'Block','code':'B','level':'block','parent_id':root.id})
+        sector = self.N.create({'name':'Sector','code':'S','level':'sector','parent_id':block.id})
+        loc = self.N.create({'name':'Location','code':'U','level':'location','parent_id':sector.id})
+        self.N.assign(loc.id,[self.product.id])
+        d = self.N.dashboard()
+        self.assertEqual(d['scopeTotals']['distinct'],2)
+        self.assertEqual(d['scopeTotals']['assignments'],4)
+        self.assertEqual(d['areaMetrics'][root.id]['distinct'],1)
+        self.assertEqual(d['areaMetrics'][self.wh.id],expected)

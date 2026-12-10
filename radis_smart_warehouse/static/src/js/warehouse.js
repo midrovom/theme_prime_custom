@@ -14,7 +14,7 @@ export class WarehouseDashboard extends Component {
         this.orm = useService('orm'); this.action = useService('action');
         this.notification = useService('notification'); this.dialog = useService('dialog');
         this.video = useRef('video');
-        this.state = useState({nodes:[],controls:[],control:0,counts:{},company:'',manager:false,operator:false,wh:0,block:0,loc:0,area:0,areaStats:{distinct:0,assignments:0,registered:0},areaCounts:{},areaLoading:false,areaError:false,products:[],selected:[],focus:0,locations:[],matchesLoading:false,matchesError:false,rows:[],locOffset:0,locMore:false,query:'',offset:0,more:false,pending:false,mode:'search',busy:false,scan:'',scanning:false,form:null,source:0,qr:false,view:'iso',bulk:null});
+        this.state = useState({nodes:[],controls:[],control:0,counts:{},company:'',manager:false,operator:false,wh:0,block:0,loc:0,area:0,areaStats:{distinct:0,assignments:0,registered:0},areaMetrics:{},scopeTotals:{distinct:0,assignments:0,registered:0,locations:0},overviewOpen:false,overviewLocations:false,areaLoading:false,areaError:false,products:[],selected:[],focus:0,locations:[],matchesLoading:false,matchesError:false,rows:[],locOffset:0,locMore:false,query:'',offset:0,more:false,pending:false,mode:'search',busy:false,scan:'',scanning:false,form:null,source:0,qr:false,view:'iso',bulk:null});
         this.limitIds = this.props.action?.params?.product_ids || null;
         this.searchSeq=0; this.focusSeq=0; this.locationSeq=0; this.timer=null; this.stream=null; this.cameraTimer=null; this.cameraEpoch=0; this.draggedLayout=0;
         onWillStart(async()=>{await this.refresh(); await this.search(); await this.loadLocation(); if(this.limitIds && this.state.products.length===1) await this.selectProduct(this.state.products[0]);});
@@ -30,8 +30,29 @@ export class WarehouseDashboard extends Component {
     get sectors(){return this.children(this.state.block);}
     get location(){return this.node(this.state.loc);}
     get area(){return this.node(this.state.area);}
-    areaCount(n){return this.state.areaCounts[n.id]||0;}
-    refreshAreaCounts(){const totals={};const byId=new Map(this.state.nodes.map(n=>[n.id,n]));for(const [id,count] of Object.entries(this.state.counts)){let n=byId.get(Number(id));while(n){totals[n.id]=(totals[n.id]||0)+count;n=byId.get(n.parent_id?.[0]);}}this.state.areaCounts=totals;}
+    metrics(n){return this.state.areaMetrics[n.id]||{distinct:0,assignments:0,registered:0,locations:0};}
+    areaMetricLabel(n){const m=this.metrics(n);return `${m.distinct} SKU · ${m.assignments} asig.`;}
+    get overviewScope(){return this.activeControl?`${this.activeControl.code} · Galpón físico compartido`:'Todos los galpones de la empresa activa';}
+    get overviewRows(){
+        const rows=[];
+        const append=(n,depth)=>{rows.push({node:n,depth,metrics:this.metrics(n)});if(n.level==='sector'&&!this.state.overviewLocations)return;for(const child of this.children(n.id))append(child,depth+1);};
+        for(const root of this.warehouses)append(root,0);
+        return rows;
+    }
+    overviewIndent(row){return `padding-left:${12+row.depth*18}px`;}
+    overviewControls(n){return this.state.controls.filter(c=>c.physical_root_id?.[0]===n.id).map(c=>c.code).join(', ');}
+    toggleOverview(){this.state.overviewOpen=!this.state.overviewOpen;}
+    toggleOverviewLocations(){this.state.overviewLocations=!this.state.overviewLocations;}
+    async openOverviewArea(id){
+        if(this.state.busy)return;
+        const n=this.node(id);if(!n)return;
+        if(n.level==='location'){await this.goLocation(id);return;}
+        if(this.state.source&&this.node(this.state.source)?.physical_root_id?.[0]!==n.physical_root_id?.[0]){this.notification.add('Cancele primero la reubicación.',{type:'warning'});return;}
+        if(n.level==='warehouse'){await this.selectWarehouse(id);return;}
+        if(n.level==='block'){this.state.wh=n.physical_root_id[0];await this.selectBlock(id);return;}
+        const block=this.node(n.parent_id?.[0]);if(!block)return;
+        this.state.wh=n.physical_root_id[0];this.state.block=block.id;await this.selectArea(id);
+    }
     areaClass(n){return this.state.area===n.id?'rw-area-active':'';}
     get areaTitle(){return this.area?`${this.label(this.area)} · ${this.area.name}`:'';}
     get focusProduct(){return this.state.selected.find(p=>p.id===this.state.focus);}
@@ -51,7 +72,7 @@ export class WarehouseDashboard extends Component {
     get canAssign(){return this.state.mode==='assign' && !this.assignmentBlockReason;}
     operationContext(){return this.activeControl ? `Operación desde ${this.activeControl.code}.` : 'Operación directa en el espacio físico (sin bodega administrativa).';}
     sharingMessage(){return this.sharedControls ? `El registro físico se comparte con todas las bodegas del galpón (${this.sharedControls}).` : 'El registro pertenece al galpón físico seleccionado.';}
-    get stats(){return {locations:this.state.nodes.filter(n=>n.level==='location' && (!this.activeControl || n.physical_root_id?.[0]===this.activeControl.physical_root_id[0])).length,registered:Object.keys(this.state.counts).length,assignments:Object.values(this.state.counts).reduce((s,n)=>s+n,0)};}
+    get stats(){return this.state.scopeTotals;}
     label(n){return labels[n.level];}
     photo(id){return `/web/image/product.product/${id}/image_256`;}
     qrUrl(n){return '/report/barcode/?barcode_type=QR&value='+encodeURIComponent('RADIS-ID:'+n.id)+'&width=220&height=220';}
@@ -63,7 +84,7 @@ export class WarehouseDashboard extends Component {
     slotStyle(slot){return `grid-column:${slot.x};grid-row:${slot.y};`;}
     cellStyle(n){return `grid-column:${n.grid_x}/span ${n.grid_w};grid-row:${n.grid_y}/span ${n.grid_h};`;}
     cellClass(n){return 'rw-cell '+(this.state.loc===n.id?'rw-selected ':'')+(this.isFound(n.id)?'rw-found':this.state.counts[n.id]?'rw-used':'rw-empty');}
-    async refresh(){const d=await this.call('dashboard',[this.state.control]);Object.assign(this.state,d);this.refreshAreaCounts();if(!this.warehouses.some(n=>n.id===this.state.wh))this.state.wh=this.warehouses[0]?.id||0;if(!this.blocks.some(n=>n.id===this.state.block))this.state.block=this.blocks[0]?.id||0;if(!this.area || this.area.physical_root_id?.[0]!==this.state.wh){this.clearLocation();this.state.area=this.state.wh;}else if(this.state.loc && !this.location){this.clearLocation();this.state.area=this.state.wh;} }
+    async refresh(){const d=await this.call('dashboard',[this.state.control]);Object.assign(this.state,d);if(!this.warehouses.some(n=>n.id===this.state.wh))this.state.wh=this.warehouses[0]?.id||0;if(!this.blocks.some(n=>n.id===this.state.block))this.state.block=this.blocks[0]?.id||0;if(!this.area || this.area.physical_root_id?.[0]!==this.state.wh){this.clearLocation();this.state.area=this.state.wh;}else if(this.state.loc && !this.location){this.clearLocation();this.state.area=this.state.wh;} }
     async changeControl(ev){const value=Number(ev.target.value)||0;await this.run(async()=>{const previousRoot=this.state.wh;this.state.control=value;const nextRoot=this.activeControl?.physical_root_id?.[0]||previousRoot;this.state.offset=0;if(previousRoot!==nextRoot){this.state.source=0;this.clearLocation();this.state.locations=[];}await this.sync();});}
     openControls(){return this.action.doAction('radis_smart_warehouse.action_controls');}
     async search(){const seq=++this.searchSeq; const d=await this.call('catalog',[this.state.query,this.state.offset,this.state.pending,this.limitIds,this.state.control]);if(seq===this.searchSeq){this.state.products=d.products;this.state.more=d.more;}}

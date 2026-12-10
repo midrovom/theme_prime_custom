@@ -80,3 +80,10 @@ sudo -u odoo /RUTA/venv/bin/python /RUTA/odoo-bin -c /etc/odoo.conf -d BD_PRUEBA
 ```
 
 Prueba de aceptación: crear los 4 niveles, generar posiciones, buscar producto con foto, asignarlo a dos ubicaciones, reubicar una relación, verificar historial y botón de ficha, probar consulta/bodeguero/administrador y cambio de empresa, imprimir/escanear QR, revisar en celular y confirmar que stock permanece igual.
+
+## R1.7 — Panorama de SKU
+- La cabecera y el mapa muestran SKU únicos y asignaciones físicas; la pestaña Panorama de SKU presenta un cuadro jerárquico de galpones, bloques, sectores y, opcionalmente, ubicaciones. Pulse una fila para abrir el mapa y el detalle de productos del área.
+- El cálculo cuenta una variante `product.product` una vez por área, incluso si ocupa varias ubicaciones. Un código interno repetido en variantes distintas no implica que sean el mismo producto. Las asignaciones son relaciones producto/ubicación. Se muestran ubicaciones con registros y total configurado, no ocupación real ni existencias.
+- El total es el número de referencias distintas en el filtro, no la suma de los subtotales. ABS y CDT comparten los mismos resultados al estar asociados al mismo galpón. El filtro global cuenta los SKU únicos de toda la empresa activa, sin duplicar galpones por bodegas administrativas.
+- Los indicadores se calculan al cargar/actualizar y después de las operaciones de organización. No hay cambios de esquema ni migraciones nuevas; actualizar desde R1.6 sin desinstalar.
+- Pruebas aisladas: `python tests/test_area_metrics_standalone.py`, `node tests/test_area_metrics_ui.cjs`, `node tests/test_multiple_locations_ui.cjs`. Se incluye una prueba TransactionCase adicional de la API para ejecutar en Odoo. La instalación, compilación OWL y pruebas Odoo reales siguen pendientes.

@@ -3,6 +3,7 @@ from collections import Counter
 from odoo import api, fields, models, _
 from odoo.exceptions import ValidationError, AccessError, UserError
 from odoo.osv import expression
+from .area_metrics import summarize_areas
 
 LEVELS = ['warehouse', 'block', 'sector', 'location']
 GROUP = 'radis_smart_warehouse.'
@@ -96,10 +97,14 @@ class WarehouseNode(models.Model):
     def dashboard(self, control_id=False):
         nodes = self.search_read(self._scope(), ['name','code','full_code','level','parent_id','grid_x','grid_y','grid_w','grid_h','note','physical_root_id'])
         A = self.env['radis.warehouse.assignment']
-        groups = A._read_group(self._assignment_scope(control_id), ['location_id'], ['__count'])
+        groups = A._read_group(self._assignment_scope(control_id), ['location_id'], ['__count', 'product_id:recordset'])
         controls = self.env['radis.warehouse.control'].search_read(self._scope(), ['name','code','physical_root_id'])
-        counts = {loc.id: n for loc,n in groups}
-        return {'nodes':nodes, 'controls':controls, 'counts':counts, 'company':self.env.company.name,
+        counts = {loc.id: n for loc,n,products in groups}
+        control = self._control(control_id)
+        metrics, totals = summarize_areas(nodes, ((loc.id, n, products.ids) for loc,n,products in groups),
+                                         control.physical_root_id.id if control else None)
+        return {'nodes':nodes, 'controls':controls, 'counts':counts, 'areaMetrics':metrics,
+                'scopeTotals':totals, 'company':self.env.company.name,
                 'manager':self.env.user.has_group(GROUP+'group_manager'),
                 'operator':self.env.user.has_group(GROUP+'group_operator')}
 

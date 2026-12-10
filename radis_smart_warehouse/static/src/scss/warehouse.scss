@@ -51,3 +51,25 @@
 
 .rw-app .rw-match-area {box-shadow:inset 0 0 0 1px #5eead4;}
 .rw-app .rw-match-count {color:#5eead4;font-size:11px;}
+
+/* R1.7: physical SKU analytics, scoped to the selected physical warehouse. */
+.rw-app .rw-stats{flex-wrap:wrap;}
+.rw-app .rw-stats .rw-stat-primary{border-color:#48aa98;background:#15443f;}
+.rw-app .rw-overview{margin:12px 0;}
+.rw-app .rw-overview-scope{color:#b9d5e0;font-size:12px;margin:4px 0 0;}
+.rw-app .rw-overview-scroll{overflow:auto;max-height:440px;border:1px solid #355467;border-radius:8px;}
+.rw-app .rw-overview-table{width:100%;min-width:530px;border-collapse:separate;border-spacing:0;color:#e2edf4;font-size:12px;}
+.rw-app .rw-overview-table th,.rw-app .rw-overview-table td{padding:9px 12px;border-bottom:1px solid #355467;vertical-align:middle;}
+.rw-app .rw-overview-table thead th{position:sticky;top:0;z-index:1;background:#213e4e;color:#d8ebf0;text-align:right;white-space:nowrap;}
+.rw-app .rw-overview-table th:first-child{text-align:left;}
+.rw-app .rw-overview-table td{text-align:right;font-variant-numeric:tabular-nums;white-space:nowrap;}
+.rw-app .rw-overview-total{background:#17483f;color:#b8f5e2;font-weight:700;}
+.rw-app .rw-overview-row.rw-level-warehouse{background:#203d4b;}
+.rw-app .rw-overview-row.rw-level-block{background:#1a3342;}
+.rw-app .rw-overview-row:hover,.rw-app .rw-overview-row.rw-area-active{background:#24534f;}
+.rw-app .rw-overview-unique{font-weight:700;color:#79e5cf;}
+.rw-app .rw-overview-link{display:flex;flex-direction:column;align-items:flex-start;gap:2px;text-align:left;background:transparent;color:#eef7f9;border:0;padding:0;max-width:100%;overflow-wrap:anywhere;}
+.rw-app .rw-overview-link small{color:#a9c5d3;font-size:10px;}
+.rw-app .rw-overview-link:hover span{text-decoration:underline;color:#84ead7;}
+.rw-app .rw-overview .rw-hint{margin-top:10px;}
+@media(max-width:760px){.rw-app .rw-stats div{flex:1 1 43%;}.rw-app .rw-overview-table{font-size:11px;}.rw-app .rw-overview-table td,.rw-app .rw-overview-table th{padding:7px;}}
