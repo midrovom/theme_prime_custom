@@ -14,10 +14,10 @@ export class WarehouseDashboard extends Component {
         this.orm = useService('orm'); this.action = useService('action');
         this.notification = useService('notification'); this.dialog = useService('dialog');
         this.video = useRef('video');
-        this.state = useState({nodes:[],controls:[],control:0,counts:{},company:'',manager:false,operator:false,wh:0,block:0,loc:0,products:[],selected:[],focus:0,locations:[],rows:[],locOffset:0,locMore:false,query:'',offset:0,more:false,pending:false,mode:'search',busy:false,scan:'',scanning:false,form:null,source:0,qr:false,view:'iso',bulk:null});
+        this.state = useState({nodes:[],controls:[],control:0,counts:{},company:'',manager:false,operator:false,wh:0,block:0,loc:0,area:0,areaStats:{distinct:0,assignments:0,registered:0},areaCounts:{},areaLoading:false,areaError:false,products:[],selected:[],focus:0,locations:[],rows:[],locOffset:0,locMore:false,query:'',offset:0,more:false,pending:false,mode:'search',busy:false,scan:'',scanning:false,form:null,source:0,qr:false,view:'iso',bulk:null});
         this.limitIds = this.props.action?.params?.product_ids || null;
-        this.searchSeq=0; this.focusSeq=0; this.locationSeq=0; this.timer=null; this.stream=null; this.cameraTimer=null; this.cameraEpoch=0;
-        onWillStart(async()=>{await this.refresh(); await this.search(); if(this.limitIds && this.state.products.length===1) await this.selectProduct(this.state.products[0]);});
+        this.searchSeq=0; this.focusSeq=0; this.locationSeq=0; this.timer=null; this.stream=null; this.cameraTimer=null; this.cameraEpoch=0; this.draggedLayout=0;
+        onWillStart(async()=>{await this.refresh(); await this.search(); await this.loadLocation(); if(this.limitIds && this.state.products.length===1) await this.selectProduct(this.state.products[0]);});
         onWillUnmount(()=>{clearTimeout(this.timer); this.stopCamera();});
     }
     call(method,args=[]) { return this.orm.call(MODEL,method,args); }
@@ -29,11 +29,17 @@ export class WarehouseDashboard extends Component {
     get blocks(){return this.children(this.state.wh);}
     get sectors(){return this.children(this.state.block);}
     get location(){return this.node(this.state.loc);}
+    get area(){return this.node(this.state.area);}
+    areaCount(n){return this.state.areaCounts[n.id]||0;}
+    refreshAreaCounts(){const totals={};const byId=new Map(this.state.nodes.map(n=>[n.id,n]));for(const [id,count] of Object.entries(this.state.counts)){let n=byId.get(Number(id));while(n){totals[n.id]=(totals[n.id]||0)+count;n=byId.get(n.parent_id?.[0]);}}this.state.areaCounts=totals;}
+    areaClass(n){return this.state.area===n.id?'rw-area-active':'';}
+    get areaTitle(){return this.area?`${this.label(this.area)} · ${this.area.name}`:'';}
     get focusProduct(){return this.state.selected.find(p=>p.id===this.state.focus);}
     get selectedIds(){return this.state.selected.map(p=>p.id);}
     get assignmentBlockReason(){
         if(!this.state.operator) return 'No tiene permiso de bodeguero.';
         if(this.state.busy) return 'Procesando operación…';
+        if(this.state.areaLoading) return 'Consultando ubicación…';
         if(!this.location || this.location.level!=='location') return 'Seleccione la ubicación destino en el mapa.';
         if(!this.selectedIds.length) return 'Seleccione al menos un producto del catálogo.';
         if(this.state.source && this.state.loc===this.state.source) return 'Seleccione una ubicación distinta del origen.';
@@ -50,10 +56,13 @@ export class WarehouseDashboard extends Component {
     qrUrl(n){return '/report/barcode/?barcode_type=QR&value='+encodeURIComponent('RADIS-ID:'+n.id)+'&width=220&height=220';}
     isFound(id){return this.state.locations.some(x=>x.id===id);}
     matchCount(node){return this.state.locations.filter(l=>l.code===node.full_code || l.code.startsWith(node.full_code+'/')).length;}
-    gridStyle(sector){const nodes=this.children(sector.id);const cols=Math.max(4,...nodes.map(n=>n.grid_x+n.grid_w-1));return `grid-template-columns:repeat(${cols}, minmax(78px,1fr));`;}
+    gridSize(sector){const nodes=this.children(sector.id);const extra=this.state.mode==='edit'?1:0;return {cols:Math.max(4,...nodes.map(n=>n.grid_x+n.grid_w-1))+extra,rows:Math.max(1,...nodes.map(n=>n.grid_y+n.grid_h-1))+extra};}
+    gridStyle(sector){const {cols,rows}=this.gridSize(sector);return `grid-template-columns:repeat(${cols}, minmax(78px,1fr));`+(this.state.mode==='edit'?`grid-template-rows:repeat(${rows},112px);`:'');}
+    emptySlots(sector){if(this.state.mode!=='edit')return [];const {cols,rows}=this.gridSize(sector);if(cols*rows>500)return [];const nodes=this.children(sector.id);const out=[];for(let y=1;y<=rows;y++){for(let x=1;x<=cols;x++){if(x>100||y>100)continue;if(!nodes.some(n=>x>=n.grid_x&&x<n.grid_x+n.grid_w&&y>=n.grid_y&&y<n.grid_y+n.grid_h))out.push({x,y,key:`${x}:${y}`});}}return out;}
+    slotStyle(slot){return `grid-column:${slot.x};grid-row:${slot.y};`;}
     cellStyle(n){return `grid-column:${n.grid_x}/span ${n.grid_w};grid-row:${n.grid_y}/span ${n.grid_h};`;}
     cellClass(n){return 'rw-cell '+(this.state.loc===n.id?'rw-selected ':'')+(this.isFound(n.id)?'rw-found':this.state.counts[n.id]?'rw-used':'rw-empty');}
-    async refresh(){const d=await this.call('dashboard',[this.state.control]);Object.assign(this.state,d);if(!this.warehouses.some(n=>n.id===this.state.wh))this.state.wh=this.warehouses[0]?.id||0;if(!this.blocks.some(n=>n.id===this.state.block))this.state.block=this.blocks[0]?.id||0;if(!this.node(this.state.loc) || (this.activeControl && this.location?.physical_root_id?.[0]!==this.activeControl.physical_root_id[0]))this.clearLocation(); }
+    async refresh(){const d=await this.call('dashboard',[this.state.control]);Object.assign(this.state,d);this.refreshAreaCounts();if(!this.warehouses.some(n=>n.id===this.state.wh))this.state.wh=this.warehouses[0]?.id||0;if(!this.blocks.some(n=>n.id===this.state.block))this.state.block=this.blocks[0]?.id||0;if(!this.area || this.area.physical_root_id?.[0]!==this.state.wh){this.clearLocation();this.state.area=this.state.wh;}else if(this.state.loc && !this.location){this.clearLocation();this.state.area=this.state.wh;} }
     async changeControl(ev){const value=Number(ev.target.value)||0;await this.run(async()=>{const previousRoot=this.state.wh;this.state.control=value;const nextRoot=this.activeControl?.physical_root_id?.[0]||previousRoot;this.state.offset=0;if(previousRoot!==nextRoot){this.state.source=0;this.clearLocation();this.state.locations=[];}await this.sync();});}
     openControls(){return this.action.doAction('radis_smart_warehouse.action_controls');}
     async search(){const seq=++this.searchSeq; const d=await this.call('catalog',[this.state.query,this.state.offset,this.state.pending,this.limitIds,this.state.control]);if(seq===this.searchSeq){this.state.products=d.products;this.state.more=d.more;}}
@@ -65,13 +74,14 @@ export class WarehouseDashboard extends Component {
     async loadMatches(){const seq=++this.focusSeq;const id=this.state.focus;const locs=id?await this.call('product_locations',[id,this.state.control]):[];if(seq===this.focusSeq){this.state.locations=locs;}}
     async clearSelected(){this.state.selected=[];this.state.focus=0;await this.loadMatches();}
     async setMode(mode){this.state.mode=mode;this.state.form=null;this.state.bulk=null;this.state.source=0;if(mode==='edit' && this.state.control){this.state.control=0;this.clearLocation();await this.sync();}if(mode==='search'&&this.state.selected.length>1){this.state.selected=this.state.selected.filter(p=>p.id===this.state.focus);await this.loadMatches();}}
-    selectWarehouse(id){this.state.wh=id;this.state.block=this.blocks[0]?.id||0;this.clearLocation();}
-    selectBlock(id){this.state.block=id;this.clearLocation();}
-    clearLocation(){++this.locationSeq;this.state.loc=0;this.state.rows=[];this.state.qr=false;this.state.locMore=false;}
+    async selectWarehouse(id){this.state.wh=id;this.state.block=this.blocks[0]?.id||0;await this.selectArea(id);}
+    async selectBlock(id){this.state.block=id;await this.selectArea(id);}
+    async selectArea(id){const n=this.node(id);if(!n)return;this.clearLocation();this.state.area=id;if(n.level==='location')this.state.loc=id;await this.loadLocation();}
+    clearLocation(){++this.locationSeq;this.state.loc=0;this.state.area=0;this.state.rows=[];this.state.qr=false;this.state.locMore=false;this.state.locOffset=0;this.state.areaLoading=false;this.state.areaError=false;this.state.areaStats={distinct:0,assignments:0,registered:0};}
     async goLocation(id){const n=this.node(id);if(!n)return;if(this.activeControl && n.physical_root_id?.[0]!==this.activeControl.physical_root_id[0]){this.notification.add('La ubicación pertenece a otro galpón. Cambie el filtro de bodega.',{type:'warning'});return;}const s=this.node(n.parent_id?.[0]);const b=this.node(s?.parent_id?.[0]);if(!b)return;this.state.wh=b.parent_id[0];this.state.block=b.id;await this.selectLocation(id);}
-    async selectLocation(id){this.state.loc=id;this.state.rows=[];this.state.locMore=false;this.state.qr=false;this.state.locOffset=0;await this.loadLocation();}
-    async loadLocation(){const seq=++this.locationSeq;const id=this.state.loc;if(!id)return;const d=await this.call('location_products',[id,this.state.locOffset,this.state.control]);if(seq===this.locationSeq){this.state.rows=d.rows;this.state.locMore=d.more;}}
-    async locationPage(delta){this.state.locOffset=Math.max(0,this.state.locOffset+delta*50);await this.loadLocation();}
+    async selectLocation(id){await this.selectArea(id);}
+    async loadLocation(){const seq=++this.locationSeq;const id=this.state.area;if(!id)return;this.state.areaLoading=true;this.state.areaError=false;try{const d=await this.call('area_products',[id,this.state.locOffset,this.state.control]);if(seq===this.locationSeq){this.state.rows=d.rows;this.state.locMore=d.more;this.state.areaStats={distinct:d.distinct,assignments:d.assignments,registered:d.registered};}}catch(e){if(seq===this.locationSeq){this.state.rows=[];this.state.locMore=false;this.state.areaError=true;this.state.areaStats={distinct:0,assignments:0,registered:0};this.error(e);}}finally{if(seq===this.locationSeq)this.state.areaLoading=false;}}
+    async locationPage(delta){if(this.state.areaLoading)return;this.state.locOffset=Math.max(0,this.state.locOffset+delta*50);await this.loadLocation();}
     error(e){this.notification.add(e?.data?.message||e?.message||'No se pudo completar la operación.',{type:'danger'});}
     async run(fn){if(this.state.busy)return;this.state.busy=true;try{await fn();}catch(e){this.error(e);}finally{this.state.busy=false;}}
     async sync(){await this.refresh();await Promise.all([this.search(),this.loadMatches(),this.loadLocation()]);}
@@ -84,18 +94,26 @@ export class WarehouseDashboard extends Component {
     }
     remove(row){if(!this.state.operator||this.state.busy||!this.location)return;const control=this.state.control||false;this.confirm('Retirar asignación',`¿Retirar ${row.name} de ${this.location.full_code}? ${this.sharingMessage()} ${this.operationContext()}`,async()=>{await this.call('remove_assignment',[row.id,control]);await this.sync();this.notification.add('Ubicación retirada.',{type:'success'});});}
     async startMove(){if(!this.state.operator||this.state.busy||!this.location)return;this.state.mode='assign';this.state.source=this.state.loc;this.state.selected=[];this.state.focus=0;await this.loadMatches();this.notification.add('Seleccione los productos del origen y luego la ubicación destino.',{type:'info'});}
-    async selectRow(row){const p={id:row.product_id,display_name:row.name,default_code:row.sku};await this.selectProduct(p);}
-    dragProduct(ev,p){if(this.state.mode!=='assign')return;ev.dataTransfer.setData('text/plain','product:'+p.id);ev.dataTransfer.effectAllowed='copy';}
-    dragLocation(ev,n){if(this.state.mode!=='edit')return;ev.dataTransfer.setData('text/plain','location:'+n.id);ev.dataTransfer.effectAllowed='move';}
-    allowDrop(ev){ev.preventDefault();}
-    async dropProduct(ev,n){ev.preventDefault();ev.stopPropagation();if(this.state.mode!=='assign'||!this.state.operator||this.state.busy)return;const val=ev.dataTransfer.getData('text/plain');if(!val.startsWith('product:'))return;const p=this.state.products.find(x=>x.id===Number(val.slice(8)));if(!p)return;if(!this.selectedIds.includes(p.id))await this.selectProduct(p);await this.selectLocation(n.id);this.assign();}
+    async selectRow(row){const p={id:row.product_id,display_name:row.name,default_code:row.sku};if(this.state.mode==='search'){this.state.selected=[p];this.state.focus=p.id;await this.loadMatches();if(row.first_location_id)await this.goLocation(row.first_location_id);}else await this.selectProduct(p);}
+    dragProduct(ev,p){if(this.state.mode!=='assign'||!this.state.operator)return;ev.dataTransfer.setData('text/plain','product:'+p.id);ev.dataTransfer.effectAllowed='copy';}
+    dragAssigned(ev,row){if(this.state.mode!=='assign'||!this.state.operator||!this.location)return;ev.dataTransfer.setData('text/plain',`assigned:${this.location.id}:${row.product_id}`);ev.dataTransfer.effectAllowed='move';}
+    dragLayout(ev,n){if(this.state.mode!=='edit'||!this.state.manager){ev.preventDefault();return;}this.draggedLayout=n.id;ev.dataTransfer.setData('text/plain','layout:'+n.id);ev.dataTransfer.effectAllowed='move';}
+    endLayoutDrag(){this.draggedLayout=0;}
+    allowOrderDrop(ev,target){const source=this.node(this.draggedLayout);if(this.state.mode==='edit'&&source&&source.id!==target.id&&source.level===target.level&&source.level!=='location'&&source.parent_id?.[0]===target.parent_id?.[0]){ev.preventDefault();ev.dataTransfer.dropEffect='move';}}
+    async dropOrder(ev,target){const source=this.node(this.draggedLayout);if(!source||this.state.mode!=='edit'||source.level!==target.level||source.level==='location'||source.id===target.id||source.parent_id?.[0]!==target.parent_id?.[0])return;ev.preventDefault();ev.stopPropagation();const r=ev.currentTarget.getBoundingClientRect();const after=target.level==='sector'?ev.clientY>r.top+r.height/2:ev.clientX>r.left+r.width/2;this.endLayoutDrag();await this.run(async()=>{await this.call('reorder_layout',[source.id,target.id,after]);await this.sync();});}
+    async stepOrder(n,direction){const siblings=n.level==='warehouse'?this.warehouses:this.children(n.parent_id?.[0]);const i=siblings.findIndex(x=>x.id===n.id);const target=siblings[i+direction];if(!target)return;await this.run(async()=>{await this.call('reorder_layout',[n.id,target.id,direction>0]);await this.sync();});}
+    allowGridDrop(ev,sector){const source=this.node(this.draggedLayout);if(this.state.mode==='edit'&&source?.level==='location'&&source.parent_id?.[0]===sector.id){ev.preventDefault();ev.dataTransfer.dropEffect='move';}}
+    gridIndex(value,tracks,gap){let edge=0;for(let i=0;i<tracks.length;i++){edge+=tracks[i]+(i?gap:0);if(value<edge+gap/2)return i+1;}return tracks.length;}
+    async dropGrid(ev,sector){const source=this.node(this.draggedLayout);if(this.state.mode!=='edit'||!source||source.level!=='location'||source.parent_id?.[0]!==sector.id)return;ev.preventDefault();ev.stopPropagation();const grid=ev.currentTarget;const rect=grid.getBoundingClientRect();const css=getComputedStyle(grid);const cols=css.gridTemplateColumns.split(/\s+/).map(parseFloat).filter(Number.isFinite);const rows=css.gridTemplateRows.split(/\s+/).map(parseFloat).filter(Number.isFinite);if(!cols.length||!rows.length)return;const x=this.gridIndex(Math.max(0,ev.clientX-rect.left),cols,parseFloat(css.columnGap)||0);const y=this.gridIndex(Math.max(0,ev.clientY-rect.top),rows,parseFloat(css.rowGap)||0);this.endLayoutDrag();await this.run(async()=>{await this.call('move_layout',[source.id,sector.id,x,y]);await this.sync();this.notification.add('Posición del plano guardada.',{type:'success'});});}
+    allowDrop(ev){if(this.state.mode==='assign'&&this.state.operator)ev.preventDefault();}
+    async dropProduct(ev,n){if(this.state.mode!=='assign'||!this.state.operator||this.state.busy)return;ev.preventDefault();ev.stopPropagation();const val=ev.dataTransfer.getData('text/plain');if(val.startsWith('assigned:')){const [,sourceId,productId]=val.split(':').map((v,i)=>i?Number(v):v);const source=this.node(sourceId);if(!source||source.id===n.id)return;const row=this.state.rows.find(r=>r.product_id===productId);if(!row||this.state.loc!==sourceId)return;this.state.source=sourceId;this.state.selected=[{id:row.product_id,display_name:row.name,default_code:row.sku}];this.state.focus=productId;await this.loadMatches();}else if(val.startsWith('product:')){const p=this.state.products.find(x=>x.id===Number(val.slice(8)));if(!p)return;if(!this.selectedIds.includes(p.id)){if(this.state.source){this.notification.add('Seleccione los productos del origen o cancele la reubicación.',{type:'warning'});return;}this.state.selected=[p];this.state.focus=p.id;await this.loadMatches();}}else return;await this.selectLocation(n.id);this.assign();}
     openForm(parent=null,existing=null){const level=existing?.level||(parent?nextLevel[parent.level]:'warehouse');if(!level)return;const siblings=parent?this.children(parent.id):[];const y=level==='location'?Math.max(0,...siblings.map(n=>n.grid_y+n.grid_h-1))+1:1;this.state.bulk=null;this.state.form={id:existing?.id||0,parent_id:parent?.id||false,level,name:existing?.name||'',code:existing?.code||'',grid_x:existing?.grid_x||1,grid_y:existing?.grid_y||y,grid_w:existing?.grid_w||1,grid_h:existing?.grid_h||1,note:existing?.note||''};}
     editNode(n){this.openForm(this.node(n.parent_id?.[0]),n);}
-    async saveForm(){await this.run(async()=>{const f=this.state.form;if(!f.name.trim()||!f.code.trim())throw new Error('Ingrese nombre y código.');const values={name:f.name.trim(),note:f.note,grid_x:Number(f.grid_x),grid_y:Number(f.grid_y),grid_w:Number(f.grid_w),grid_h:Number(f.grid_h)};if(f.id){await this.orm.write(MODEL,[f.id],values);}else{await this.orm.create(MODEL,[{...values,code:f.code,level:f.level,parent_id:f.parent_id}]);}this.state.form=null;await this.refresh();this.notification.add('Espacio guardado.',{type:'success'});});}
-    async shift(n,dx,dy){await this.run(async()=>{await this.orm.write(MODEL,[n.id],{grid_x:n.grid_x+dx,grid_y:n.grid_y+dy});await this.refresh();});}
-    deleteNode(n){this.confirm('Eliminar espacio',`Eliminar ${n.full_code}. Solo se permite si no tiene espacios hijos ni productos asociados.`,async()=>{await this.orm.unlink(MODEL,[n.id]);this.state.form=null;await this.refresh();});}
+    async saveForm(){await this.run(async()=>{const f=this.state.form;if(!f.name.trim()||!f.code.trim())throw new Error('Ingrese nombre y código.');const values={name:f.name.trim(),note:f.note,grid_x:Number(f.grid_x),grid_y:Number(f.grid_y),grid_w:Number(f.grid_w),grid_h:Number(f.grid_h)};if(f.id){await this.orm.write(MODEL,[f.id],values);}else{await this.orm.create(MODEL,[{...values,code:f.code,level:f.level,parent_id:f.parent_id}]);}this.state.form=null;await this.sync();this.notification.add('Espacio guardado.',{type:'success'});});}
+    async shift(n,dx,dy){await this.run(async()=>{await this.orm.write(MODEL,[n.id],{grid_x:n.grid_x+dx,grid_y:n.grid_y+dy});await this.sync();});}
+    deleteNode(n){this.confirm('Eliminar espacio',`Eliminar ${n.full_code}. Solo se permite si no tiene espacios hijos ni productos asociados.`,async()=>{await this.orm.unlink(MODEL,[n.id]);this.state.form=null;await this.sync();});}
     openBulk(s){this.state.form=null;this.state.bulk={id:s.id,prefix:'U',rows:2,cols:4};}
-    async saveBulk(){await this.run(async()=>{const b=this.state.bulk;await this.call('bulk_locations',[b.id,b.prefix,Number(b.rows),Number(b.cols)]);this.state.bulk=null;await this.refresh();});}
+    async saveBulk(){await this.run(async()=>{const b=this.state.bulk;await this.call('bulk_locations',[b.id,b.prefix,Number(b.rows),Number(b.cols)]);this.state.bulk=null;await this.sync();});}
     onScanKeydown(ev) {
         if (ev.key !== 'Enter') return;
         ev.preventDefault();

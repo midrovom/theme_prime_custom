@@ -136,3 +136,39 @@ class TestWarehouse(TransactionCase):
         with self.assertRaises(UserError):
             self.N.assign(dest.id,[self.product.id],self.loc.id)
         self.assertEqual(self.N.product_locations(self.product.id)[0]['id'],self.loc.id)
+
+    def test_area_unique_skus_and_shared_counts(self):
+        other_product = self.env['product.product'].create({'name':'RADIS second tile','default_code':'RADIS-SECOND','type':'consu'})
+        self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id)
+        self.N.assign(self.dest.id,[self.product.id,other_product.id],control_id=self.other.id)
+        for area in (self.wh,self.block,self.sector):
+            for control in (self.control,self.other):
+                data = self.N.area_products(area.id,control_id=control.id)
+                self.assertEqual((data['distinct'],data['assignments'],data['registered']),(2,3,2))
+                row = next(r for r in data['rows'] if r['product_id']==self.product.id)
+                self.assertEqual(row['location_count'],2)
+                self.assertEqual(set(row['paths']),set((self.loc | self.dest).mapped('full_code')))
+        data=self.N.area_products(self.loc.id)
+        self.assertEqual((data['distinct'],data['assignments'],data['registered']),(1,1,1))
+        self.assertEqual(data['rows'][0]['id'],self.A.search([('location_id','=',self.loc.id)]).id)
+        separate=self.N.create({'name':'Other','code':'OTHER-AREA','level':'warehouse'})
+        self.assertEqual(self.N.area_products(separate.id)['distinct'],0)
+
+    def test_drag_layout_preserves_identity(self):
+        self.N.assign(self.loc.id,[self.product.id])
+        code=self.loc.full_code
+        self.N.move_layout(self.loc.id,self.sector.id,3,2)
+        self.assertEqual((self.loc.grid_x,self.loc.grid_y),(3,2))
+        self.assertEqual(self.loc.full_code,code)
+        self.assertEqual(self.N.product_locations(self.product.id,self.other.id)[0]['id'],self.loc.id)
+        with self.assertRaises(ValidationError), self.cr.savepoint():
+            self.N.move_layout(self.loc.id,self.sector.id,2,1)
+        sector2=self.N.create({'name':'Second','code':'S02','level':'sector','parent_id':self.block.id})
+        with self.assertRaises(UserError):
+            self.N.move_layout(self.loc.id,sector2.id,3,2)
+        self.N.reorder_layout(sector2.id,self.sector.id)
+        self.assertEqual(self.N.search([('parent_id','=',self.block.id)]).ids,[sector2.id,self.sector.id])
+        self.N.reorder_layout(sector2.id,self.sector.id,True)
+        self.assertEqual(self.N.search([('parent_id','=',self.block.id)]).ids,[self.sector.id,sector2.id])
+        with self.assertRaises(UserError):
+            self.N.reorder_layout(self.block.id,self.sector.id)

@@ -24,3 +24,18 @@
 .rw-app .rw-control-name { color:#5eead4 !important; }
 
 .rw-app .rw-assignment-warning{margin:6px 0 12px;padding:9px 10px;border:1px solid #997844;border-radius:8px;background:#3a3022;color:#ffe1a0;font-size:12px;line-height:1.45}.rw-app .rw-assignment-warning i{margin-right:4px}
+
+/* R1.5: áreas consultables y arrastre del plano. */
+.rw-app .rw-edit-help { background:#163b42;color:#b9f9e6;border:1px solid #32665e;border-radius:8px;padding:10px;font-size:12px; }
+.rw-app [draggable="true"] { cursor:grab; }
+.rw-app [draggable="true"]:active { cursor:grabbing; }
+.rw-app .rw-empty-slot { display:flex;align-items:center;justify-content:center;border:1px dashed #426477;border-radius:8px;color:#7695a5;min-width:0;background:#142b3b; }
+.rw-app .rw-sector-select { display:flex;flex-wrap:wrap;align-items:center;gap:7px;text-align:left;color:#e1edf3;background:#193747;border:1px solid #416272;border-radius:7px;padding:7px 9px; }
+.rw-app .rw-sector-select.rw-area-active { border-color:#5eead4;background:#17484a; }
+.rw-app .rw-area-count { color:#b3e9df;font-size:10px;white-space:nowrap; }
+.rw-app .rw-area-summary { display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px; }
+.rw-app .rw-area-summary > div { display:grid;gap:3px;background:#193747;border:1px solid #3b6072;border-radius:8px;padding:9px 5px; }
+.rw-app .rw-area-summary strong { font-size:22px;color:#5eead4;line-height:1; }
+.rw-app .rw-area-summary small { color:#c3d6df;font-size:10px;overflow-wrap:anywhere; }
+.rw-app .rw-area-path { color:#a9c5d3;font-size:10px;overflow-wrap:anywhere; }
+.rw-app .rw-cell-main svg,.rw-app .rw-product img,.rw-app .rw-row-product img { -webkit-user-drag:none; }

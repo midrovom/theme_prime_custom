@@ -149,6 +149,72 @@ class WarehouseNode(models.Model):
         return {'rows':[{'id':a.id,'product_id':a.product_id.id,'name':a.product_id.display_name,'sku':a.product_id.default_code,'shared_controls':shared} for a in records[:50]],'more':len(records)>50}
 
     @api.model
+    def area_products(self, area_id, offset=0, control_id=False):
+        """One row per SKU in a physical subtree, independently of control aliases."""
+        area = self.browse(int(area_id)).exists()
+        area.check_access('read')
+        if not area or area.company_id != self.env.company:
+            raise UserError(_('Seleccione un espacio de la empresa activa.'))
+        domain = self._assignment_scope(control_id) + [('location_id', 'child_of', area.id)]
+        A = self.env['radis.warehouse.assignment']
+        offset = max(0, int(offset))
+        totals = A._read_group(domain, [], ['product_id:count_distinct', '__count', 'location_id:count_distinct'])
+        distinct, assignments, registered = totals[0] if totals else (0, 0, 0)
+        shared = self._shared_control_labels().get(area.physical_root_id.id, '')
+        if area.level == 'location':
+            data = self.location_products(area.id, offset, control_id)
+            for row in data['rows']:
+                row.update(location_count=1, paths=[area.full_code], first_location_id=area.id)
+        else:
+            groups = A._read_group(domain, ['product_id'], ['__count', 'location_id:recordset'],
+                                   offset=offset, limit=51, order='product_id')
+            rows = []
+            for product, count, locations in groups[:50]:
+                paths = locations.sorted('full_code')
+                rows.append({'id':product.id, 'product_id':product.id, 'name':product.display_name,
+                             'sku':product.default_code, 'location_count':count,
+                             'paths':paths[:3].mapped('full_code'), 'first_location_id':paths[0].id,
+                             'shared_controls':shared})
+            data = {'rows':rows, 'more':len(groups)>50}
+        data.update(distinct=distinct or 0, assignments=assignments or 0, registered=registered or 0)
+        return data
+
+    @api.model
+    def reorder_layout(self, source_id, target_id, after=False):
+        """Change visual ordering only, never a node's parent or its identity."""
+        if not self.env.user.has_group(GROUP+'group_manager'):
+            raise AccessError(_('Solo el administrador puede modificar el plano.'))
+        source, target = self.browse(int(source_id)).exists(), self.browse(int(target_id)).exists()
+        (source | target).check_access('write')
+        if (not source or not target or source.company_id != self.env.company or
+                target.company_id != self.env.company or source.level == 'location' or
+                source.level != target.level or source.parent_id != target.parent_id):
+            raise UserError(_('Solo se pueden ordenar espacios del mismo nivel y padre.'))
+        if source == target:
+            return True
+        siblings = self.search(self._scope() + [('parent_id','=',source.parent_id.id or False),
+                                                ('level','=',source.level)])
+        ordered = [n for n in siblings if n != source]
+        index = ordered.index(target) + int(bool(after))
+        ordered.insert(index, source)
+        for i, node in enumerate(ordered, 1):
+            if node.sequence != i * 10:
+                node.write({'sequence':i * 10})
+        return True
+
+    @api.model
+    def move_layout(self, location_id, sector_id, x, y):
+        """Move a physical position within its original sector; ORM rejects overlaps."""
+        if not self.env.user.has_group(GROUP+'group_manager'):
+            raise AccessError(_('Solo el administrador puede modificar el plano.'))
+        loc = self._location(location_id)
+        loc.check_access('write')
+        if loc.parent_id.id != int(sector_id):
+            raise UserError(_('Mueva la ubicación dentro de su propio sector.'))
+        loc.write({'grid_x':int(x), 'grid_y':int(y)})
+        return True
+
+    @api.model
     def _location(self, location_id):
         loc = self.browse(int(location_id)).exists()
         loc.check_access('read')
