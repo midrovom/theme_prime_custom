@@ -13,3 +13,9 @@
 .rw-pallet-unloaded { display: inline; }
 .rw-used .rw-pallet-loaded, .rw-found .rw-pallet-loaded { display: inline; }
 .rw-used .rw-pallet-unloaded, .rw-found .rw-pallet-unloaded { display: none; }
+
+.rw-app .rw-control-filter { display:flex; align-items:center; flex-wrap:wrap; gap:10px; padding:12px; margin-bottom:14px; border:1px solid #355467; background:#142c3d; border-radius:10px; }
+.rw-app .rw-control-filter > div { display:flex; flex-direction:column; }
+.rw-app .rw-control-filter small { color:#81b9c3; font-size:10px; letter-spacing:1px; }
+.rw-app .rw-control-filter select { flex:1 1 170px; min-width:0; max-width:100%; color:#e3f3f4; background:#203e50; border:1px solid #4a6b7b; padding:9px; border-radius:6px; }
+.rw-app .rw-control-name { color:#5eead4 !important; }

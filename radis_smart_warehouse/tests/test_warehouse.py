@@ -16,15 +16,18 @@ class TestWarehouse(TransactionCase):
         cls.sector=node('sector','S01',cls.block)
         cls.loc=node('location','U01',cls.sector)
         cls.dest=node('location','U02',cls.sector,2)
+        C = cls.env['radis.warehouse.control']
+        cls.control = C.create({'name':'Control A','code':'TEST-A','physical_root_id':cls.wh.id})
+        cls.other = C.create({'name':'Control B','code':'TEST-B','physical_root_id':cls.wh.id})
 
     def test_assign_move_history(self):
-        self.assertEqual(self.N.assign(self.loc.id,[self.product.id]),1)
-        self.assertEqual(self.N.assign(self.loc.id,[self.product.id]),0)
+        self.assertEqual(self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id),1)
+        self.assertEqual(self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id),0)
         self.assertEqual(len(self.N.product_locations(self.product.id)),1)
-        self.N.assign(self.dest.id,[self.product.id],self.loc.id)
+        self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.control.id)
         self.assertEqual(self.N.product_locations(self.product.id)[0]['id'],self.dest.id)
         a=self.A.search([('product_id','=',self.product.id)])
-        self.N.remove_assignment(a.id)
+        self.N.remove_assignment(a.id,self.control.id)
         self.assertFalse(self.N.product_locations(self.product.id))
         h=self.env['radis.warehouse.history'].search([('product_label','ilike','RADIS-TEST')])
         self.assertEqual(len(h),4)
@@ -39,7 +42,7 @@ class TestWarehouse(TransactionCase):
 
     def test_move_requires_source(self):
         with self.assertRaises(UserError):
-            self.N.assign(self.dest.id,[self.product.id],self.loc.id)
+            self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.control.id)
 
     def test_catalog(self):
         result=self.N.catalog('RADIS-TEST')
@@ -49,4 +52,35 @@ class TestWarehouse(TransactionCase):
     def test_viewer_cannot_assign(self):
         user=self.env['res.users'].with_context(no_reset_password=True).create({'name':'RADIS viewer test','login':'radis_viewer_test','groups_id':[(6,0,[self.env.ref('radis_smart_warehouse.group_viewer').id])],'company_id':self.env.company.id,'company_ids':[(6,0,self.env.company.ids)]})
         with self.assertRaises(AccessError):
-            self.N.with_user(user).assign(self.loc.id,[self.product.id])
+            self.N.with_user(user).assign(self.loc.id,[self.product.id],control_id=self.control.id)
+
+    def test_shared_layout_independent_controls(self):
+        self.N.assign(self.loc.id,[self.product.id],control_id=self.control.id)
+        self.N.assign(self.loc.id,[self.product.id],control_id=self.other.id)
+        self.assertEqual(len(self.N.product_locations(self.product.id)),2)
+        self.assertEqual(len(self.N.product_locations(self.product.id,self.control.id)),1)
+        self.assertEqual(self.N.dashboard(self.control.id)['counts'][self.loc.id],1)
+        self.assertEqual(self.N.dashboard()['counts'][self.loc.id],2)
+        self.assertEqual(len(self.N.location_products(self.loc.id)['rows']),2)
+        self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.control.id)
+        self.assertEqual(self.N.product_locations(self.product.id,self.other.id)[0]['id'],self.loc.id)
+        self.assertEqual(self.N.product_locations(self.product.id,self.control.id)[0]['id'],self.dest.id)
+        other_row=self.A.search([('control_id','=',self.other.id),('product_id','=',self.product.id)])
+        with self.assertRaises(UserError):
+            self.N.remove_assignment(other_row.id,self.control.id)
+        self.N.remove_assignment(other_row.id,self.other.id)
+        self.assertFalse(self.N.product_locations(self.product.id,self.other.id))
+        self.assertTrue(self.N.product_locations(self.product.id,self.control.id))
+
+    def test_requires_control_and_matching_root(self):
+        with self.assertRaises(UserError):
+            self.N.assign(self.loc.id,[self.product.id])
+        other_root=self.N.create({'name':'Other','code':'TESTW2','level':'warehouse'})
+        wrong=self.env['radis.warehouse.control'].create({'name':'Other control','code':'TEST-C','physical_root_id':other_root.id})
+        with self.assertRaises(UserError):
+            self.N.assign(self.loc.id,[self.product.id],control_id=wrong.id)
+        with self.assertRaises(ValidationError):
+            self.A.create({'product_id':self.product.id,'location_id':self.loc.id,'control_id':wrong.id})
+        self.assertEqual(self.loc.physical_root_id,self.wh)
+        self.loc.write({'note':'Nueva referencia'})
+        self.assertEqual(self.control.physical_root_id,self.other.physical_root_id)

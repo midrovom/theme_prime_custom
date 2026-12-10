@@ -4,3 +4,5 @@ access_node_manager,node manager,model_radis_warehouse_node,group_manager,1,1,1,
 access_assignment_viewer,assignment viewer,model_radis_warehouse_assignment,group_viewer,1,0,0,0
 access_assignment_operator,assignment operator,model_radis_warehouse_assignment,group_operator,1,0,1,1
 access_history_viewer,history viewer,model_radis_warehouse_history,group_viewer,1,0,0,0
+access_control_viewer,control viewer,model_radis_warehouse_control,group_viewer,1,0,0,0
+access_control_manager,control manager,model_radis_warehouse_control,group_manager,1,1,1,1
