@@ -172,3 +172,28 @@ class TestWarehouse(TransactionCase):
         self.assertEqual(self.N.search([('parent_id','=',self.block.id)]).ids,[self.sector.id,sector2.id])
         with self.assertRaises(UserError):
             self.N.reorder_layout(self.block.id,self.sector.id)
+
+    def test_multiple_locations_across_sectors_blocks_and_roots(self):
+        # Same physical product can occupy several positions, including other galpones.
+        b2 = self.N.create({'name':'Block B','code':'B','level':'block','parent_id':self.wh.id})
+        s2 = self.N.create({'name':'Sector 2','code':'S02','level':'sector','parent_id':b2.id})
+        l3 = self.N.create({'name':'Location 3','code':'U03','level':'location','parent_id':s2.id})
+        root = self.N.create({'name':'Second warehouse','code':'MULTI-W','level':'warehouse'})
+        b3 = self.N.create({'name':'Block C','code':'C','level':'block','parent_id':root.id})
+        s3 = self.N.create({'name':'Sector 3','code':'S03','level':'sector','parent_id':b3.id})
+        l4 = self.N.create({'name':'Location 4','code':'U04','level':'location','parent_id':s3.id})
+        for loc, control in ((self.loc,self.control),(self.dest,self.other),(l3,self.control),(l4,False)):
+            self.assertEqual(self.N.assign(loc.id,[self.product.id],control_id=control.id if control else False),1)
+        self.assertEqual(self.N.assign(l3.id,[self.product.id],control_id=self.other.id),0)
+        rows = self.N.product_locations(self.product.id)
+        self.assertEqual({r['id'] for r in rows},set((self.loc|self.dest|l3|l4).ids))
+        self.assertEqual({r['warehouse_id'] for r in rows},{self.wh.id,root.id})
+        row = next(r for r in rows if r['id']==l3.id)
+        self.assertEqual((row['block_id'],row['sector_id'],row['warehouse_id']),(b2.id,s2.id,self.wh.id))
+        for control in (self.control,self.other):
+            self.assertEqual(len(self.N.product_locations(self.product.id,control.id)),3)
+        # Moving one relation to an already registered destination preserves all others.
+        self.N.assign(self.dest.id,[self.product.id],self.loc.id,self.other.id)
+        self.assertEqual({r['id'] for r in self.N.product_locations(self.product.id)},set((self.dest|l3|l4).ids))
+        self.assertEqual(self.N.area_products(self.wh.id)['distinct'],1)
+        self.assertEqual(self.N.area_products(self.wh.id)['assignments'],2)

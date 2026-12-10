@@ -1,3 +1,9 @@
+# R1.6 — Múltiples ubicaciones por producto
+- Localizar consulta todas las rutas físicas del producto dentro de la empresa activa, agrupadas por galpón, bloque y sector. El filtro administrativo sigue limitando el mapa y la consulta por área, no la lista global del producto. Pulse una ruta de otro galpón para pasar al mapa global y abrir esa ubicación.
+- Organizar: seleccione una referencia (la selección permanece activa al volver a pulsarla); use las etiquetas de selección o Limpiar selección para quitar productos. Agregar otra ubicación activa una asignación aditiva, sin origen de traslado. Seleccione el destino y pulse Agregar ubicación aquí; repita en cada posición. La relación única producto/ubicación ya existente evita duplicados. No se retira ninguna otra ubicación.
+- Arrastrar desde el catálogo siempre agrega; arrastrar desde una ubicación registrada sigue siendo una reubicación explícita, con confirmación. Se conservan las asignaciones ajenas al origen, incluso si el destino ya contiene el producto.
+- No cambia el esquema ni el stock. Actualice sin desinstalar. Se mantienen ABS/CDT, permisos, editor y auditoría. Pruebas Odoo añadidas para múltiples bloques, sectores y galpones. No se ejecutó Odoo real.
+
 # R1.5 — Editor drag & drop y consulta de áreas
 - Desde Localizar u Organizar, elija una bodega de control (opcional), un galpón, bloque, sector o ubicación. El panel de detalle muestra referencias distintas, relaciones producto/ubicación y posiciones con registros, más fotos, SKU, cantidad de ubicaciones por referencia y hasta tres rutas por producto. La lista se pagina por 50 referencias; pulsar una referencia en Localizar abre su primera ubicación dentro del área. No representa unidades ni disponibilidad de stock.
 - ABS y CDT conservan la misma distribución y asignaciones cuando apuntan al mismo galpón. No se duplican conteos por bodega administrativa.

@@ -139,7 +139,19 @@ class WarehouseNode(models.Model):
             return []
         assignments = self.env['radis.warehouse.assignment'].search(scope+[('product_id','=',p.id)])
         shared = self._shared_control_labels()
-        return [{'id':a.location_id.id,'assignment_id':a.id,'code':a.location_id.full_code,'name':a.location_id.name,'note':a.location_id.note,'shared_controls':shared.get(a.location_id.physical_root_id.id, '')} for a in assignments]
+        rows = []
+        for a in assignments:
+            loc = a.location_id
+            sector = loc.parent_id
+            block = sector.parent_id
+            root = loc.physical_root_id
+            rows.append({'id': loc.id, 'assignment_id': a.id, 'code': loc.full_code,
+                         'name': loc.name, 'note': loc.note,
+                         'warehouse_id': root.id, 'warehouse_name': root.name,
+                         'block_id': block.id, 'block_name': block.name,
+                         'sector_id': sector.id, 'sector_name': sector.name,
+                         'shared_controls': shared.get(root.id, '')})
+        return sorted(rows, key=lambda row: (row['code'], row['id']))
 
     @api.model
     def location_products(self, location_id, offset=0, control_id=False):
