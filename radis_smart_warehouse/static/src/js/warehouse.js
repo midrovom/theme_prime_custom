@@ -31,6 +31,19 @@ export class WarehouseDashboard extends Component {
     get location(){return this.node(this.state.loc);}
     get focusProduct(){return this.state.selected.find(p=>p.id===this.state.focus);}
     get selectedIds(){return this.state.selected.map(p=>p.id);}
+    get assignmentBlockReason(){
+        if(!this.state.operator) return 'No tiene permiso de bodeguero.';
+        if(this.state.busy) return 'Procesando operación…';
+        if(!this.location || this.location.level!=='location') return 'Seleccione la ubicación destino en el mapa.';
+        if(!this.selectedIds.length) return 'Seleccione al menos un producto del catálogo.';
+        if(this.state.source && this.state.loc===this.state.source) return 'Seleccione una ubicación distinta del origen.';
+        if(this.activeControl && this.location.physical_root_id?.[0]!==this.activeControl.physical_root_id[0]) return 'La ubicación no pertenece al galpón de la bodega seleccionada.';
+        if(this.state.source && this.node(this.state.source)?.physical_root_id?.[0]!==this.location.physical_root_id?.[0]) return 'El origen y destino deben estar en el mismo galpón.';
+        return '';
+    }
+    get canAssign(){return this.state.mode==='assign' && !this.assignmentBlockReason;}
+    operationContext(){return this.activeControl ? `Operación desde ${this.activeControl.code}.` : 'Operación directa en el espacio físico (sin bodega administrativa).';}
+    sharingMessage(){return this.sharedControls ? `El registro físico se comparte con todas las bodegas del galpón (${this.sharedControls}).` : 'El registro pertenece al galpón físico seleccionado.';}
     get stats(){return {locations:this.state.nodes.filter(n=>n.level==='location' && (!this.activeControl || n.physical_root_id?.[0]===this.activeControl.physical_root_id[0])).length,registered:Object.keys(this.state.counts).length,assignments:Object.values(this.state.counts).reduce((s,n)=>s+n,0)};}
     label(n){return labels[n.level];}
     photo(id){return `/web/image/product.product/${id}/image_256`;}
@@ -41,7 +54,7 @@ export class WarehouseDashboard extends Component {
     cellStyle(n){return `grid-column:${n.grid_x}/span ${n.grid_w};grid-row:${n.grid_y}/span ${n.grid_h};`;}
     cellClass(n){return 'rw-cell '+(this.state.loc===n.id?'rw-selected ':'')+(this.isFound(n.id)?'rw-found':this.state.counts[n.id]?'rw-used':'rw-empty');}
     async refresh(){const d=await this.call('dashboard',[this.state.control]);Object.assign(this.state,d);if(!this.warehouses.some(n=>n.id===this.state.wh))this.state.wh=this.warehouses[0]?.id||0;if(!this.blocks.some(n=>n.id===this.state.block))this.state.block=this.blocks[0]?.id||0;if(!this.node(this.state.loc) || (this.activeControl && this.location?.physical_root_id?.[0]!==this.activeControl.physical_root_id[0]))this.clearLocation(); }
-    async changeControl(ev){await this.run(async()=>{const previousRoot=this.activeControl?.physical_root_id?.[0];this.state.control=Number(ev.target.value)||0;const nextRoot=this.activeControl?.physical_root_id?.[0];this.state.source=0;this.state.offset=0;if(previousRoot!==nextRoot){this.clearLocation();this.state.locations=[];}await this.sync();});}
+    async changeControl(ev){const value=Number(ev.target.value)||0;await this.run(async()=>{const previousRoot=this.state.wh;this.state.control=value;const nextRoot=this.activeControl?.physical_root_id?.[0]||previousRoot;this.state.offset=0;if(previousRoot!==nextRoot){this.state.source=0;this.clearLocation();this.state.locations=[];}await this.sync();});}
     openControls(){return this.action.doAction('radis_smart_warehouse.action_controls');}
     async search(){const seq=++this.searchSeq; const d=await this.call('catalog',[this.state.query,this.state.offset,this.state.pending,this.limitIds,this.state.control]);if(seq===this.searchSeq){this.state.products=d.products;this.state.more=d.more;}}
     onQuery(ev){this.state.query=ev.target.value;this.state.offset=0;clearTimeout(this.timer);this.timer=setTimeout(()=>this.search().catch(e=>this.error(e)),250);}
@@ -63,14 +76,19 @@ export class WarehouseDashboard extends Component {
     async run(fn){if(this.state.busy)return;this.state.busy=true;try{await fn();}catch(e){this.error(e);}finally{this.state.busy=false;}}
     async sync(){await this.refresh();await Promise.all([this.search(),this.loadMatches(),this.loadLocation()]);}
     confirm(title,body,fn){this.dialog.add(ConfirmationDialog,{title,body,confirm:()=>this.run(fn),cancel:()=>{}});}
-    assign(){if(!this.state.control){this.notification.add('Seleccione una bodega de control.',{type:'warning'});return;}if(!this.state.loc||!this.selectedIds.length)return;const control=this.state.control,dest=this.state.loc,ids=[...this.selectedIds],src=this.state.source;const body=src?`Se retirarán las asignaciones seleccionadas de ${this.node(src)?.full_code} y se registrarán en ${this.location.full_code}. No se mueve inventario.`:`Registrar ${ids.length} producto(s) en ${this.location.full_code}. No se modifica stock.`;this.confirm(src?'Reubicar productos':'Confirmar asignación',`${body} El registro físico se comparte con todas las bodegas del galpón (${this.sharedControls}). Operación desde ${this.activeControl.code}.`,async()=>{await this.call('assign',[dest,ids,src||false,control]);this.state.source=0;await this.sync();this.notification.add('Ubicaciones compartidas actualizadas.',{type:'success'});});}
-    remove(row){const control=this.state.control;if(!control)return;this.confirm('Retirar asignación',`¿Retirar ${row.name} de ${this.location.full_code}? Se retirará la ubicación para todas las bodegas del galpón (${this.sharedControls}). Operación desde ${this.activeControl.code}.`,async()=>{await this.call('remove_assignment',[row.id,control]);await this.sync();});}
-    async startMove(){if(!this.state.control)return;this.state.mode='assign';this.state.source=this.state.loc;this.state.selected=[];this.state.focus=0;await this.loadMatches();this.notification.add('Seleccione los productos del origen y luego la ubicación destino.',{type:'info'});}
+    assign(){
+        if(!this.canAssign){this.notification.add(this.assignmentBlockReason||'Active el modo Organizar.',{type:'warning'});return;}
+        const control=this.state.control||false,dest=this.state.loc,ids=[...this.selectedIds],src=this.state.source;
+        const body=src?`Se retirarán las asignaciones seleccionadas de ${this.node(src)?.full_code} y se registrarán en ${this.location.full_code}. No se mueve inventario.`:`Registrar ${ids.length} producto(s) en ${this.location.full_code}. No se modifica stock.`;
+        this.confirm(src?'Reubicar productos':'Confirmar asignación',`${body} ${this.sharingMessage()} ${this.operationContext()}`,async()=>{await this.call('assign',[dest,ids,src||false,control]);this.state.source=0;await this.sync();this.notification.add('Ubicaciones compartidas actualizadas.',{type:'success'});});
+    }
+    remove(row){if(!this.state.operator||this.state.busy||!this.location)return;const control=this.state.control||false;this.confirm('Retirar asignación',`¿Retirar ${row.name} de ${this.location.full_code}? ${this.sharingMessage()} ${this.operationContext()}`,async()=>{await this.call('remove_assignment',[row.id,control]);await this.sync();this.notification.add('Ubicación retirada.',{type:'success'});});}
+    async startMove(){if(!this.state.operator||this.state.busy||!this.location)return;this.state.mode='assign';this.state.source=this.state.loc;this.state.selected=[];this.state.focus=0;await this.loadMatches();this.notification.add('Seleccione los productos del origen y luego la ubicación destino.',{type:'info'});}
     async selectRow(row){const p={id:row.product_id,display_name:row.name,default_code:row.sku};await this.selectProduct(p);}
     dragProduct(ev,p){if(this.state.mode!=='assign')return;ev.dataTransfer.setData('text/plain','product:'+p.id);ev.dataTransfer.effectAllowed='copy';}
     dragLocation(ev,n){if(this.state.mode!=='edit')return;ev.dataTransfer.setData('text/plain','location:'+n.id);ev.dataTransfer.effectAllowed='move';}
     allowDrop(ev){ev.preventDefault();}
-    async dropProduct(ev,n){ev.preventDefault();ev.stopPropagation();if(this.state.mode!=='assign'||!this.state.control)return;const val=ev.dataTransfer.getData('text/plain');if(!val.startsWith('product:'))return;const p=this.state.products.find(x=>x.id===Number(val.slice(8)));if(!p)return;if(!this.selectedIds.includes(p.id))await this.selectProduct(p);await this.selectLocation(n.id);this.assign();}
+    async dropProduct(ev,n){ev.preventDefault();ev.stopPropagation();if(this.state.mode!=='assign'||!this.state.operator||this.state.busy)return;const val=ev.dataTransfer.getData('text/plain');if(!val.startsWith('product:'))return;const p=this.state.products.find(x=>x.id===Number(val.slice(8)));if(!p)return;if(!this.selectedIds.includes(p.id))await this.selectProduct(p);await this.selectLocation(n.id);this.assign();}
     openForm(parent=null,existing=null){const level=existing?.level||(parent?nextLevel[parent.level]:'warehouse');if(!level)return;const siblings=parent?this.children(parent.id):[];const y=level==='location'?Math.max(0,...siblings.map(n=>n.grid_y+n.grid_h-1))+1:1;this.state.bulk=null;this.state.form={id:existing?.id||0,parent_id:parent?.id||false,level,name:existing?.name||'',code:existing?.code||'',grid_x:existing?.grid_x||1,grid_y:existing?.grid_y||y,grid_w:existing?.grid_w||1,grid_h:existing?.grid_h||1,note:existing?.note||''};}
     editNode(n){this.openForm(this.node(n.parent_id?.[0]),n);}
     async saveForm(){await this.run(async()=>{const f=this.state.form;if(!f.name.trim()||!f.code.trim())throw new Error('Ingrese nombre y código.');const values={name:f.name.trim(),note:f.note,grid_x:Number(f.grid_x),grid_y:Number(f.grid_y),grid_w:Number(f.grid_w),grid_h:Number(f.grid_h)};if(f.id){await this.orm.write(MODEL,[f.id],values);}else{await this.orm.create(MODEL,[{...values,code:f.code,level:f.level,parent_id:f.parent_id}]);}this.state.form=null;await this.refresh();this.notification.add('Espacio guardado.',{type:'success'});});}

@@ -77,12 +77,10 @@ class WarehouseNode(models.Model):
         return [('company_id','=',self.env.company.id)]
 
     @api.model
-    def _control(self, control_id=False, required=False):
+    def _control(self, control_id=False):
         C = self.env['radis.warehouse.control']
         C.check_access('read')
         if not control_id:
-            if required:
-                raise UserError(_('Seleccione una bodega de control antes de asignar o reubicar.'))
             return C.browse()
         control = C.search([('id','=',int(control_id)),('company_id','=',self.env.company.id)], limit=1)
         if not control:
@@ -163,16 +161,16 @@ class WarehouseNode(models.Model):
         loc = self._location(location_id)
         if not self.env.user.has_group(GROUP+'group_operator'):
             raise AccessError(_('No tiene permiso para organizar productos.'))
-        control = self._control(control_id, required=True)
-        if loc.physical_root_id != control.physical_root_id:
+        control = self._control(control_id)
+        if control and loc.physical_root_id != control.physical_root_id:
             raise UserError(_('La ubicación no pertenece al galpón de la bodega de control.'))
-        scope = self._assignment_scope(control.id)
+        scope = self._scope() + [('location_id.physical_root_id','=',loc.physical_root_id.id)]
         ids = list(dict.fromkeys(int(i) for i in product_ids))
         if not ids or len(ids)>100:
             raise UserError(_('Seleccione entre 1 y 100 productos.'))
         source = self._location(source_id) if source_id else self.browse()
-        if source and source.physical_root_id != control.physical_root_id:
-            raise UserError(_('El origen no pertenece al galpón de la bodega de control.'))
+        if source and source.physical_root_id != loc.physical_root_id:
+            raise UserError(_('El origen y destino deben pertenecer al mismo galpón físico.'))
         if source == loc:
             raise UserError(_('El origen y destino deben ser diferentes.'))
         A = self.env['radis.warehouse.assignment']
@@ -182,18 +180,20 @@ class WarehouseNode(models.Model):
         existing = A.search(scope+[('location_id','=',loc.id),('product_id','in',ids)])
         missing = set(ids)-set(existing.product_id.ids)
         if missing:
-            A.create([{'location_id':loc.id,'product_id':i,'control_id':control.id} for i in sorted(missing)])
+            A.create([{'location_id':loc.id,'product_id':i,'control_id':control.id or False} for i in sorted(missing)])
         if source:
-            source_records.with_context(radis_origin_control_id=control.id).unlink()
+            source_records.with_context(radis_origin_control_id=control.id or False).unlink()
         return len(missing)
 
     @api.model
     def remove_assignment(self, assignment_id, control_id=False):
-        control = self._control(control_id, required=True)
-        rec = self.env['radis.warehouse.assignment'].search(self._assignment_scope(control.id)+[('id','=',int(assignment_id))])
+        if not self.env.user.has_group(GROUP+'group_operator'):
+            raise AccessError(_('No tiene permiso para retirar productos.'))
+        control = self._control(control_id)
+        rec = self.env['radis.warehouse.assignment'].search(self._assignment_scope(control.id or False)+[('id','=',int(assignment_id))])
         if not rec:
-            raise UserError(_('La asignación no existe en el espacio físico de la bodega seleccionada.'))
-        rec.with_context(radis_origin_control_id=control.id).unlink()
+            raise UserError(_('La asignación no existe en el espacio físico seleccionado o en la empresa activa.'))
+        rec.with_context(radis_origin_control_id=control.id or False).unlink()
         return True
 
     @api.model

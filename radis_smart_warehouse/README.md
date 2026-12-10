@@ -1,5 +1,11 @@
-# RADIS Smart Warehouse R1.3 — Odoo 18 Community
-Versión 18.0.1.2.0 · Localizador físico compartido, no inventario.
+# RADIS Smart Warehouse R1.4 — Odoo 18 Community
+Versión 18.0.1.2.1 · Localizador físico compartido, no inventario.
+
+## R1.4 — Corrección del bloqueo de Organizar
+- Se puede asignar, reubicar, retirar o arrastrar productos desde Todas las bodegas / espacio físico, sin elegir bodega administrativa. Si se elige ABS o CDT, sigue registrándose ese origen en el historial; sin filtro se registra la operación física sin bodega de origen.
+- El botón Asignar aquí se habilita con permiso de bodeguero, producto(s) y ubicación válidos, y muestra el motivo de bloqueo si falta algo. Se conservan restricciones de empresa y de galpón para la reubicación.
+- Actualización sobre R1.3 sin cambios de esquema ni migración adicional. No desinstale el módulo. No modifica stock.
+- Se incluyen nuevas pruebas Odoo de operación global, permisos y separación de galpones. No se ejecutaron en Odoo real; se verifican sintaxis y comportamiento aislado de JavaScript.
 
 ## R1.3 — Un registro físico, múltiples bodegas administrativas
 - Configure ABS y CDT en Configuración > Bodegas de control y asigne a ambas exactamente el mismo registro de Galpón compartido. Se utiliza la identidad del galpón, no la coincidencia de nombres. Dentro de la misma empresa de Odoo.
@@ -8,7 +14,7 @@ Versión 18.0.1.2.0 · Localizador físico compartido, no inventario.
 - Reubicar o retirar desde cualquiera de las bodegas afecta el registro común. Las confirmaciones advierten de este efecto. El historial conserva la bodega desde la cual se hizo cada operación. La bodega original del registro queda como dato de procedencia, no de propiedad.
 - El selector de bodega ahora usa texto oscuro sobre fondo blanco explícito, incluidas las opciones, con un borde de foco visible. Se mantiene el mapa al cambiar entre bodegas del mismo galpón.
 - La lista Asignaciones se agrupa por galpón e indica las bodegas vinculadas. La definición de espacios físicos sigue agrupada por galpón y nivel.
-- Para asignar, retirar o reubicar desde el centro de control todavía se selecciona una bodega concreta, para auditoría. Todas las bodegas es solo consulta.
+- En R1.3 se exigía una bodega concreta para operar; R1.4 elimina ese requisito.
 
 ## Actualización desde R1.2
 Haga respaldo de la base y filestore. Sustituya la carpeta del módulo, reinicie Odoo y actualice (no desinstale). La migración R1.3 consolida duplicados exactos de producto/ubicación, conservando el ID más antiguo de cada par; las diferentes ubicaciones de un mismo producto se mantienen y no se modifica la tabla de auditoría. No cambia IDs de espacios ni códigos QR. Si ABS y CDT están en galpones diferentes, no se fusionan automáticamente: deben apuntar al mismo galpón para compartir. La actualización no modifica stock. Se mantiene el control multiempresa de las versiones anteriores.
@@ -35,12 +41,12 @@ Para una actualización posterior, cambie `-i` por `-u`. Si el comando falla, re
 - En Ajustes > Usuarios, asigne el rol RADIS Warehouse: Consulta (solo lectura), Bodeguero (asignar, retirar y reubicar), Administrador (además configurar el mapa). El usuario administrador estándar recibe el rol al instalar. Otorgue acceso de lectura al catálogo si alguna personalización de su instancia lo restringe.
 - Seleccione la empresa activa. Abra Smart Warehouse > Centro de control > Editor de galpones.
 - Cree un galpón, p. ej. B01, nombre Galpón principal. Selecciónelo y cree bloque A, sector S01 y ubicación U001. Los códigos admiten A-Z, números, guion y guion bajo; las rutas se forman con `/`.
-- Cree al menos una bodega de control asociada al galpón desde Configuración. Para un sector vacío, use Generar para crear hasta 200 posiciones en cuadrícula. Edite nombre, referencia física, fila, columna, ancho y alto, o mueva una posición con flechas. No se permite superposición dentro de un sector. La identidad (código, empresa, nivel, padre) es permanente. Solo se puede eliminar un espacio sin hijos ni asignaciones.
+- Opcionalmente cree bodegas de control asociadas al galpón desde Configuración. Para un sector vacío, use Generar para crear hasta 200 posiciones en cuadrícula. Edite nombre, referencia física, fila, columna, ancho y alto, o mueva una posición con flechas. No se permite superposición dentro de un sector. La identidad (código, empresa, nivel, padre) es permanente. Solo se puede eliminar un espacio sin hijos ni asignaciones.
 - Las secciones y pasillos son representaciones referenciales, no un plano arquitectónico a escala. No incluye motor 3D ni dibujo libre de puertas/columnas. Puede registrar referencias físicas en cada espacio.
 
 ## Operación
 - Localizar: busque por nombre, código interno, código de barras o categoría. Seleccione la tarjeta con la foto existente de Odoo. El mapa resalta ubicaciones del producto seleccionado y muestra los registros físicos comunes de acuerdo con el galpón asociado a la bodega, o todos los galpones en consulta global. También puede entrar desde el botón Ubicaciones de la ficha de producto/variante.
-- Organizar: seleccione una bodega de control y hasta 100 productos (selección múltiple), luego ubicación destino y Asignar aquí. En escritorio también puede arrastrar una tarjeta al mapa y confirmar. En selección múltiple se resaltan las ubicaciones del último producto enfocado.
+- Organizar: opcionalmente filtre por una bodega de control y seleccione hasta 100 productos (selección múltiple), luego ubicación destino y Asignar aquí. En escritorio también puede arrastrar una tarjeta al mapa y confirmar. En selección múltiple se resaltan las ubicaciones del último producto enfocado.
 - Reubicar: seleccione el origen, pulse Reubicar, seleccione productos registrados allí desde su listado, navegue al destino y confirme. La operación retira solo las relaciones seleccionadas del origen para todas las bodegas que comparten ese galpón. Las otras ubicaciones no cambian.
 - Retirar: en Organizar, pulse el icono de papelera de una relación existente y confirme. Se retira la relación física común.
 - Etiquetas: seleccione una ubicación, pulse Etiqueta > Imprimir. Odoo genera un QR real con `RADIS-ID:<id>`; corresponde a la base en la que se imprimió. No mezcle etiquetas de distintas bases. Los códigos escritos y lectores USB/Bluetooth se introducen en la barra Escanear y se confirman con Enter. La cámara requiere HTTPS, permiso de cámara y navegador con BarcodeDetector (por ejemplo algunos Chromium Android). Si no está disponible, use lector físico o código manual. No se incluye librería de escaneo alternativa para Safari/iOS en R1.
