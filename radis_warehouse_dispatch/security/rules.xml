@@ -1,0 +1,8 @@
+<odoo>
+ <record id="rule_dispatch_scope" model="ir.rule"><field name="name">Despachos: empresa y bodega autorizada</field><field name="model_id" ref="model_radis_dispatch"/><field name="domain_force">[('company_id','in',company_ids),('control_id.dispatch_user_ids','in',[user.id])]</field></record>
+ <record id="rule_line_scope" model="ir.rule"><field name="name">Productos: empresa y bodega autorizada</field><field name="model_id" ref="model_radis_dispatch_line"/><field name="domain_force">[('dispatch_id.company_id','in',company_ids),('dispatch_id.control_id.dispatch_user_ids','in',[user.id])]</field></record>
+ <record id="rule_serial_scope" model="ir.rule"><field name="name">Series: empresa y bodega autorizada</field><field name="model_id" ref="model_radis_dispatch_serial"/><field name="domain_force">[('dispatch_id.company_id','in',company_ids),('dispatch_id.control_id.dispatch_user_ids','in',[user.id])]</field></record>
+ <record id="rule_event_scope" model="ir.rule"><field name="name">Auditoría: empresa y bodega autorizada</field><field name="model_id" ref="model_radis_dispatch_event"/><field name="domain_force">[('dispatch_id.company_id','in',company_ids),('dispatch_id.control_id.dispatch_user_ids','in',[user.id])]</field></record>
+ <record id="rule_batch_scope" model="ir.rule"><field name="name">Lotes: acceso a todas sus bodegas</field><field name="model_id" ref="model_radis_dispatch_batch"/><field name="domain_force">[('company_id','in',company_ids),('allowed_user_ids','in',[user.id])]</field></record>
+ <record id="rule_config_scope" model="ir.rule"><field name="name">Conexión ERP por empresa</field><field name="model_id" ref="model_radis_dispatch_config"/><field name="domain_force">[('company_id','in',company_ids)]</field></record>
+</odoo>

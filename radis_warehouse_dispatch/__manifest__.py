@@ -1,0 +1,15 @@
+{
+    'name': 'RADIS Warehouse - Despachos',
+    'summary': 'Preparación de facturas, picking, series y guías por lote mediante ERP',
+    'version': '18.0.1.0.0',
+    'category': 'Inventory/Inventory',
+    'author': 'RADIS',
+    'license': 'LGPL-3',
+    'depends': ['radis_smart_warehouse', 'web'],
+    'external_dependencies': {'python': ['requests']},
+    'data': ['security/groups.xml', 'security/ir.model.access.csv', 'security/rules.xml',
+             'data/sequence.xml', 'views/config.xml', 'views/dispatch.xml', 'views/wizards.xml',
+             'report/guide.xml', 'data/cron.xml', 'views/menu.xml'],
+    'application': False,
+    'installable': True,
+}

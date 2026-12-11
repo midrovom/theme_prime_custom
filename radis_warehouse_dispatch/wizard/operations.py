@@ -1,0 +1,242 @@
+from datetime import datetime
+from zoneinfo import ZoneInfo
+from psycopg2 import IntegrityError
+from odoo import api, fields, models, _
+from odoo.exceptions import UserError, AccessError
+from ..models.config import OP, SUP, require
+from ..models.dispatch import ACTIVE, validated
+from ..models import logic
+
+
+def open_wizard(record):
+    return {'type':'ir.actions.act_window','res_model':record._name,'res_id':record.id,'view_mode':'form','target':'new'}
+
+
+class PendingWizard(models.TransientModel):
+    _name='radis.dispatch.pending.wizard'
+    _description='Consultar facturas pendientes ERP'
+    control_id=fields.Many2one('radis.warehouse.control',string='Bodega',required=True)
+    available_control_ids=fields.Many2many('radis.warehouse.control',compute='_available_controls')
+
+    def _available_controls(self):
+        for w in self:
+            w.available_control_ids=self.env['radis.warehouse.control'].search([('company_id','=',self.env.company.id),('dispatch_user_ids','in',[self.env.uid])])
+    company_id=fields.Many2one('res.company',default=lambda s:s.env.company,readonly=True)
+    search_text=fields.Char('Factura / cliente')
+    date_from=fields.Date('Desde')
+    date_to=fields.Date('Hasta')
+    page=fields.Integer(default=1,readonly=True)
+    has_more=fields.Boolean(readonly=True)
+    row_ids=fields.One2many('radis.dispatch.pending.row','wizard_id',readonly=True)
+
+    def _fetch(self,page):
+        self.ensure_one(); require(self.env,OP); self.check_access('read'); self.control_id._dispatch_check()
+        if self.date_from and self.date_to and self.date_from>self.date_to: raise UserError(_('Rango de fechas inválido.'))
+        cfg=self.env['radis.dispatch.config']._for_company(self.control_id.company_id)
+        result=cfg._request('facturas/pendientes',{'bodega':self.control_id.code,'tipo_documento':'FA','buscar':(self.search_text or '')[:120],
+            'desde':fields.Date.to_string(self.date_from) if self.date_from else None,'hasta':fields.Date.to_string(self.date_to) if self.date_to else None,'pagina':page,'limite':100})
+        rows=result.get('facturas')
+        if not isinstance(rows,list) or len(rows)>100 or type(result.get('hay_mas')) is not bool: raise UserError(_('Listado ERP inválido.'))
+        vals=[]; seen=set()
+        existing=self.env['radis.dispatch'].search([('company_id','=',self.env.company.id),('control_id','=',self.control_id.id),('state','in',ACTIVE)])
+        by_doc={d.document_id:d for d in existing}
+        for r in rows:
+            if not isinstance(r,dict) or r.get('empresa')!=cfg.company_code or r.get('bodega')!=self.control_id.code or r.get('tipo_documento')!='FA': raise UserError(_('Factura fuera del alcance solicitado.'))
+            doc=validated(logic.text,r.get('documento_id'),'documento_id',120)
+            if doc in seen: raise UserError(_('El ERP devolvió facturas duplicadas.'))
+            seen.add(doc)
+            pending=validated(logic.quantity,r.get('cantidad_pendiente'))
+            if not pending: continue
+            d=by_doc.get(doc)
+            vals.append(fields.Command.create(dict(document_id=doc,invoice_number=validated(logic.text,r.get('numero_factura'),'numero_factura',120),customer=validated(logic.text,r.get('cliente'),'cliente'),pending=pending,
+                status=dict(d._fields['state'].selection).get(d.state) if d else 'Disponible',owner=d.owner_id.display_name if d else '')))
+        self.write({'row_ids':[fields.Command.clear()]+vals,'page':page,'has_more':result['hay_mas']})
+        return open_wizard(self)
+
+    def action_search(self): return self._fetch(1)
+    def action_next(self): return self._fetch(self.page+1 if self.has_more else self.page)
+    def action_previous(self): return self._fetch(max(1,self.page-1))
+
+
+class PendingRow(models.TransientModel):
+    _name='radis.dispatch.pending.row'
+    _description='Resultado de facturas ERP'
+    wizard_id=fields.Many2one('radis.dispatch.pending.wizard',required=True,ondelete='cascade')
+    document_id=fields.Char(readonly=True)
+    invoice_number=fields.Char('Factura',readonly=True)
+    customer=fields.Char('Cliente',readonly=True)
+    pending=fields.Integer('Pendiente',readonly=True)
+    status=fields.Char('Situación',readonly=True)
+    owner=fields.Char('Responsable',readonly=True)
+
+    def action_prepare(self):
+        self.ensure_one(); self.check_access('read'); self.wizard_id.check_access('read')
+        d=self.env['radis.dispatch']._start(self.wizard_id.control_id,self.document_id)
+        return d.action_form()
+
+
+class PickWizard(models.TransientModel):
+    _name='radis.dispatch.pick.wizard'
+    _description='Recoger cantidades o escanear series'
+    line_id=fields.Many2one('radis.dispatch.line',required=True,readonly=True)
+    sku=fields.Char(related='line_id.sku',compute_sudo=False)
+    description=fields.Char(related='line_id.description',compute_sudo=False)
+    pending=fields.Integer(related='line_id.pending',compute_sudo=False)
+    picked=fields.Integer(related='line_id.picked',compute_sudo=False)
+    requires_serial=fields.Boolean(related='line_id.requires_serial',compute_sudo=False)
+    serial_ids=fields.One2many(related='line_id.serial_ids',compute_sudo=False)
+    location_ids=fields.Many2many(related='line_id.location_ids',compute_sudo=False)
+    location_paths=fields.Text(related='line_id.location_paths',compute_sudo=False)
+    quantity=fields.Integer('Cantidad total recogida')
+    serial=fields.Char('Serie / IMEI')
+    remove_serial_id=fields.Many2one('radis.dispatch.serial',string='Serie a retirar')
+    location_id=fields.Many2one('radis.warehouse.node',string='Ubicación recogida (opcional)')
+
+    def _open(self): return open_wizard(self)
+
+    def _line(self):
+        self.ensure_one(); self.check_access('read'); l=self.line_id; l.check_access('read')
+        d=l.dispatch_id; d._guard(owner=True); d._lock()
+        if d.state!='preparing': raise UserError(_('Despacho no editable.'))
+        return l,d
+
+    def _validate_location(self,l):
+        if self.location_id and self.location_id not in l.location_ids:
+            raise UserError(_('Ubicación no asignada al SKU en este galpón.'))
+
+    def action_save_qty(self):
+        l,d=self._line()
+        if l.requires_serial: raise UserError(_('Este producto requiere escaneo de series.'))
+        n=validated(logic.quantity,self.quantity)
+        l.sudo().write({'picked':n}); info=d._refresh(validate=False)
+        validated(logic.validate_picks,[p for p in d._picks() if p['linea_id']==l.line_key],info['productos'])
+        d._event('Cantidad %s: %s' %(l.sku,n))
+        return {'type':'ir.actions.act_window_close'}
+
+    def action_scan(self):
+        l,d=self._line()
+        if not l.requires_serial: raise UserError(_('Este producto no requiere serie.'))
+        serial=validated(logic.text,self.serial,'serie',160)
+        self._validate_location(l)
+        l._verify_serial(serial)
+        try:
+            with self.env.cr.savepoint():
+                self.env['radis.dispatch.serial'].sudo().create({'line_id':l.id,'serial':serial,'actor_id':self.env.uid,
+                    'location_id':self.location_id.id or False,'location_path':self.location_id.full_code or False})
+                l.sudo().write({'picked':self.env['radis.dispatch.serial'].sudo().search_count([('line_id','=',l.id)])})
+                info=d._refresh(validate=False)
+                validated(logic.validate_picks,[p for p in d._picks() if p['linea_id']==l.line_key],info['productos'])
+        except IntegrityError:
+            raise UserError(_('La serie ya se encuentra en otra preparación activa o en esta línea.')) from None
+        d._event('Serie recogida: '+l.sku+' / '+serial)
+        self.write({'serial':False})
+        return self._open()
+
+    def action_remove(self):
+        l,d=self._line(); s=self.remove_serial_id
+        if not s or s not in l.serial_ids: raise UserError(_('Seleccione una serie de esta línea.'))
+        value=s.serial; s.sudo().unlink(); l.sudo().write({'picked':self.env['radis.dispatch.serial'].sudo().search_count([('line_id','=',l.id)])})
+        # Always allow correcting/reducing local picks, even when API is down or remaining picks exceed new saldo.
+        d._event('Serie retirada: '+l.sku+' / '+value)
+        self.write({'remove_serial_id':False})
+        return self._open()
+
+
+class BatchWizard(models.TransientModel):
+    _name='radis.dispatch.batch.wizard'
+    _description='Crear lote de guías'
+    company_id=fields.Many2one('res.company',default=lambda s:s.env.company,readonly=True)
+    dispatch_ids=fields.Many2many('radis.dispatch',string='Despachos por confirmar')
+    carrier_id=fields.Many2one('radis.dispatch.carrier',string='Transporte')
+    driver_id=fields.Many2one('radis.dispatch.driver',string='Chofer')
+    vehicle_id=fields.Many2one('radis.dispatch.vehicle',string='Vehículo')
+    locality_ids=fields.One2many('radis.dispatch.locality.row','wizard_id',readonly=True)
+    locality_id=fields.Many2one('radis.dispatch.locality.row',string='Localidad de emisión',domain="[('wizard_id','=',id)]")
+    last_sequence=fields.Char('Última guía ERP',readonly=True)
+    start_date=fields.Date('Inicio traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
+    end_date=fields.Date('Fin traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
+    origin=fields.Char('Dirección origen')
+    reason=fields.Char('Motivo',default='Venta de mercadería',required=True)
+    route=fields.Char('Ruta')
+
+    @api.model
+    def default_get(self,fields_list):
+        res=super().default_get(fields_list)
+        if 'dispatch_ids' in fields_list and self.env.context.get('active_model')=='radis.dispatch':
+            require(self.env,SUP)
+            docs=self.env['radis.dispatch'].browse(self.env.context.get('active_ids',[])).exists(); docs.check_access('read')
+            res['dispatch_ids']=[fields.Command.set(docs.filtered(lambda d:d.state=='ready' and d.company_id==self.env.company).ids)]
+        return res
+
+    def _cfg(self):
+        require(self.env,SUP); self.ensure_one(); self.check_access('read')
+        return self.env['radis.dispatch.config']._for_company(self.env.company)
+
+    def action_localities(self):
+        cfg=self._cfg(); result=cfg._request('localidades'); rows=result.get('localidades')
+        if not isinstance(rows,list) or len(rows)>1000: raise UserError(_('Listado de localidades inválido.'))
+        vals=[]; seen=set()
+        for x in rows:
+            loc=validated(logic.locality,x,cfg.company_code)
+            if loc['codigo'] in seen: raise UserError(_('Localidades ERP duplicadas.'))
+            seen.add(loc['codigo']); vals.append(fields.Command.create({'code':loc['codigo'],'name':loc['nombre']+' ('+loc['establecimiento']+'-'+loc['punto_emision']+')','origin':loc['direccion']}))
+        self.write({'locality_id':False,'last_sequence':False,'locality_ids':[fields.Command.clear()]+vals})
+        return open_wizard(self)
+
+    @api.onchange('locality_id')
+    def _onchange_loc(self):
+        if self.locality_id:
+            self.origin=self.locality_id.origin
+        self.last_sequence=False
+
+    def _locality(self,cfg):
+        if not self.locality_id or self.locality_id.wizard_id!=self: raise UserError(_('Seleccione una localidad consultada para este lote.'))
+        data=cfg._request('guias/ultima',{'localidad':self.locality_id.code})
+        return validated(logic.locality,data,cfg.company_code,self.locality_id.code)
+
+    def action_last(self):
+        cfg=self._cfg(); loc=self._locality(cfg)
+        self.write({'last_sequence':loc['establecimiento']+'-'+loc['punto_emision']+'-'+loc['ultimo_secuencial'],'origin':self.origin or loc['direccion']})
+        return open_wizard(self)
+
+    def action_queue(self):
+        cfg=self._cfg(); docs=self.dispatch_ids.sorted('id')
+        if not docs or len(docs)>100: raise UserError(_('Seleccione de 1 a 100 despachos.'))
+        if not self.carrier_id or not self.driver_id or not self.vehicle_id or not self.carrier_id.active or not self.driver_id.active or not self.vehicle_id.active: raise UserError(_('Transporte, chofer y vehículo deben estar activos.'))
+        for master in (self.carrier_id,self.driver_id,self.vehicle_id): master.check_access('read')
+        issue=datetime.now(ZoneInfo('America/Guayaquil')).date()
+        if not self.start_date or not self.end_date or self.start_date<issue or self.end_date<self.start_date: raise UserError(_('Fechas de traslado inválidas.'))
+        if not self.origin or not self.origin.strip() or not self.reason or not self.reason.strip(): raise UserError(_('Origen y motivo obligatorios.'))
+        for d in docs: d._guard(supervisor=True); d._lock()
+        if any(d.state!='ready' or d.company_code!=cfg.company_code for d in docs): raise UserError(_('Solo despachos por confirmar de la empresa activa.'))
+        if len(docs.control_id.physical_root_id)!=1: raise UserError(_('El lote debe salir del mismo galpón físico.'))
+        loc=self._locality(cfg)
+        # The queue freezes selections; preflight and final registration validate
+        # each invoice independently, so a failed invoice does not block the lot.
+        for d in docs:
+            if d.total_picked<=0: raise UserError(_('Despacho vacío.'))
+        frozen={'localidad':loc,'transportista':{'nombre':self.carrier_id.name,'identificacion':self.carrier_id.identification},
+                'chofer':{'nombre':self.driver_id.name,'identificacion':self.driver_id.identification},'vehiculo':{'placa':self.vehicle_id.name},
+                'direccion_origen':self.origin.strip(),'fecha_inicio':fields.Date.to_string(self.start_date),'fecha_fin':fields.Date.to_string(self.end_date),
+                'motivo':self.reason.strip(),'ruta':self.route or '','fecha_emision':fields.Date.to_string(issue)}
+        batch=self.env['radis.dispatch.batch'].sudo().create({'name':self.env['ir.sequence'].sudo().next_by_code('radis.dispatch.batch'), 'company_id':self.env.company.id,
+            'control_ids':[fields.Command.set(docs.control_id.ids)],'carrier_id':self.carrier_id.id,'driver_id':self.driver_id.id,'vehicle_id':self.vehicle_id.id,
+            'locality_code':loc['codigo'],'locality_name':loc['nombre'],'establishment':loc['establecimiento'],'emission_point':loc['punto_emision'],'last_sequence':loc['ultimo_secuencial'],
+            'issue_date':issue,'start_date':self.start_date,'end_date':self.end_date,'origin':self.origin,'reason':self.reason,'route':self.route,'frozen':frozen,'owner_id':self.env.uid})
+        for d in docs:
+            guide=dict(frozen, direccion_destino=d.destination, destinatario={'nombre':d.customer_name,'identificacion':d.customer_id_number},
+                documento_sustento={'tipo':'01','numero':d.invoice_number,'fecha':fields.Date.to_string(d.invoice_date),'clave_acceso':d.invoice_key})
+            payload=dict(d._identity(),idempotencia=d.uid,despacho=d.name,usuario=d.owner_id.login,confirmado_por=self.env.user.login,
+                productos=[{k:v for k,v in l.items() if k!='requiere_serie'} for l in d._picks() if l['cantidad']],guia_remision=guide)
+            d.sudo().write({'batch_id':batch.id,'state':'queued','payload':payload,'retry_at':False,'last_error':False})
+            d._event('Incluido en lote '+batch.name+'; datos de transporte congelados')
+        return {'type':'ir.actions.act_window','res_model':'radis.dispatch.batch','res_id':batch.id,'view_mode':'form','target':'current'}
+
+
+class LocalityRow(models.TransientModel):
+    _name='radis.dispatch.locality.row'
+    _description='Localidad consultada ERP'
+    wizard_id=fields.Many2one('radis.dispatch.batch.wizard',required=True,ondelete='cascade')
+    code=fields.Char(readonly=True)
+    name=fields.Char(readonly=True)
+    origin=fields.Char(readonly=True)
