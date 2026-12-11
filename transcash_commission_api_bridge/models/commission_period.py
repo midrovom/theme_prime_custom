@@ -12,7 +12,8 @@ class CommissionPeriod(models.Model):
         sync = self.env["commission.sync"].create({
             "name": _("Recarga %(start)s a %(end)s") % {"start": self.date_start, "end": self.date_end},
             "date_from": self.date_start, "date_to": self.date_end,
-            "company_id": self.env.company.id,
+            # Do not force env.company: preserve the original ORM defaults,
+            # including default_company_id in the context and ir.default.
         })
         return sync._bridge_notification(sync.run_sync())
 

@@ -1,6 +1,6 @@
 # Transcash Commissions - API Administrator Bridge
 
-Versión **18.0.1.2.0**, para Odoo 18.
+Versión **18.0.1.2.1**, para Odoo 18.
 
 ## Instalación / actualización
 
@@ -16,6 +16,14 @@ Se mantiene `comisiones_transcash_retail`, GET, configuración activa de la comp
 - Endpoint: `inventory_odoo/consulta_odoo/ventas_comisiones/2/`
 
 Para agosto 2026 se añade `/'2026.08.01'/'2026.08.31'` sin alterar los headers ni las credenciales anteriores.
+
+## Corrección 18.0.1.2.1: compañía de la sincronización
+
+Se elimina el `company_id=self.env.company.id` introducido en la acción de período en 1.2.0. La creación del registro de sincronización vuelve a respetar el contexto y los valores predeterminados del ORM, como hacía 1.1.0. El nombre de API, filtros de búsqueda, URL, headers y credenciales son los mismos del ZIP original. No se elige automáticamente otra compañía ni se renombra ninguna API.
+
+Si la sincronización ya falló con «My Company», abrir Comisiones > Operación > Sincronización, crear una nueva sincronización con las mismas fechas (o editar la fallida si no tiene ventas vinculadas), seleccionar la compañía real de la configuración API y verificar el campo Configuración API antes de pulsar Sincronizar ahora. La compañía debe estar habilitada en la sesión. El campo Compañía se muestra sin depender del grupo multiempresa; no es editable mientras se ejecuta o hay ventas vinculadas. Para futuras sincronizaciones desde el período, configurar el valor predeterminado adecuado de compañía en Odoo o activar la compañía correspondiente.
+
+No se modifica la política de recarga, las exclusiones, el dashboard ni las protecciones de 1.2.0.
 
 ## Recarga completa
 

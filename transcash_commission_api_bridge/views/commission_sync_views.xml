@@ -5,7 +5,7 @@
         <field name="inherit_id" ref="transcash_commission.view_commission_sync_form"/>
         <field name="arch" type="xml">
             <xpath expr="//field[@name='date_to']" position="after">
-                <field name="company_id" groups="base.group_multi_company"/>
+                <field name="company_id" readonly="state == 'running' or sale_ids" options="{'no_create': True, 'no_open': True}"/>
                 <field name="allow_empty_snapshot"/>
                 <field name="allow_unmatched_exclusions"/>
             </xpath>

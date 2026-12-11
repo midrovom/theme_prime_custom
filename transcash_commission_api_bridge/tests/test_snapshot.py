@@ -193,3 +193,25 @@ class TestCommissionSnapshot(TransactionCase):
                 self.sync._bridge_extract_rows(response)
         self.assertEqual(self.sync._bridge_extract_rows({"data": [], "total_count": 0}), [])
         self.assertEqual(self.sync._bridge_extract_rows({"data": [self.row()], "success": True}), [self.row()])
+
+    def test_period_sync_preserves_context_company_default(self):
+        # Original period action let ORM resolve the company; an explicit
+        # env.company in create() must not override a configured default.
+        company = self.env["res.company"].create({"name": "Snapshot API Default Company"})
+        period = self.period.with_context(
+            allowed_company_ids=[self.env.company.id, company.id],
+            default_company_id=company.id,
+        )
+        captured = []
+
+        def fake_run(sync):
+            captured.append((sync.company_id.id, sync._api_search_domain()))
+            return {"created": 0, "removed": 0, "skipped": 0, "errors": []}
+
+        with patch.object(type(self.Sync), "run_sync", new=fake_run):
+            period.action_import_api()
+        self.assertEqual(len(captured), 1)
+        self.assertEqual(captured[0][0], company.id)
+        self.assertIn(("company_id", "=", company.id), captured[0][1])
+        self.assertIn(("name", "=", "comisiones_transcash_retail"), captured[0][1])
+        self.assertIn(("type", "=", "get"), captured[0][1])

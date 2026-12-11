@@ -70,7 +70,9 @@ class CommissionSync(models.Model):
         if not records and required:
             raise UserError(_(
                 "No se encontró una API activa llamada '%(api)s', tipo GET, para "
-                "la compañía %(company)s en api.administrator."
+                "la compañía %(company)s en api.administrator. "
+                "Abra el registro de sincronización y compruebe la compañía configurada "
+                "antes de volver a ejecutar."
             ) % {
                 "api": API_NAME,
                 "company": self.company_id.display_name or self.env.company.display_name,
