@@ -1,0 +1,6 @@
+<odoo noupdate="1">
+    <record id="commission_snapshot_lock" model="ir.config_parameter">
+        <field name="key">transcash_commission_api_bridge.snapshot_lock</field>
+        <field name="value">1</field>
+    </record>
+</odoo>
