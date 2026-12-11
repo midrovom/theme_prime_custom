@@ -1,0 +1,15 @@
+const assert=require('node:assert/strict');const fs=require('node:fs');const path=require('node:path');const source=fs.readFileSync(path.join(__dirname,'../static/src/js/warehouse.js'),'utf8').split('\n').filter(l=>!l.startsWith('import ')&&!l.startsWith('registry.category')).join('\n').replace('export class WarehouseDashboard extends Component','class WarehouseDashboard extends Component');const W=new Function('Component',source+'\nreturn WarehouseDashboard;')(class {});
+(async()=>{
+ const w=Object.create(W.prototype); const p={id:9,display_name:'Tile',default_code:'T'},q={id:10,display_name:'Other'};
+ const nodes=[{id:1,level:'warehouse',physical_root_id:[1]},{id:2,level:'block',parent_id:[1],physical_root_id:[1]},{id:3,level:'sector',parent_id:[2],physical_root_id:[1]},{id:4,level:'location',parent_id:[3],physical_root_id:[1],full_code:'W/A/S/U1'},{id:5,level:'location',parent_id:[3],physical_root_id:[1],full_code:'W/A/S/U2'},{id:6,level:'warehouse',physical_root_id:[6]},{id:7,level:'block',parent_id:[6],physical_root_id:[6]},{id:8,level:'sector',parent_id:[7],physical_root_id:[6]},{id:11,level:'location',parent_id:[8],physical_root_id:[6],full_code:'X/B/S/U1'}];
+ const records=[{id:4,assignment_id:1,code:'W/A/S/U1',warehouse_id:1,block_id:2,sector_id:3},{id:11,assignment_id:2,code:'X/B/S/U1',warehouse_id:6,block_id:7,sector_id:8}];
+ w.state={mode:'assign',operator:true,busy:false,selected:[],focus:0,source:0,locations:[],products:[p,q],nodes,controls:[{id:99,physical_root_id:[1],code:'ABS'}],control:99,wh:1,block:2,loc:5,area:5};w.focusSeq=0;w.notification={add(){}};w.error=e=>{throw e};
+ const calls=[];w.call=async(m,a)=>{calls.push([m,a]);return records};w.search=async()=>{};w.refresh=async()=>{};w.sync=async()=>{};w.selectLocation=async id=>{w.state.loc=id};w.confirm=(title,body,fn)=>{w.pendingConfirm=fn};
+ await w.selectProduct(p);await w.selectProduct(p);assert.deepEqual(w.selectedIds,[9]);assert.deepEqual(calls.at(-1),['product_locations',[9,false]]);assert.equal(w.matchGroups.length,2);assert.equal(w.canAssign,true);
+ w.state.source=4;await w.beginAddLocations();assert.equal(w.state.source,0);w.assign();await w.pendingConfirm();assert.deepEqual(calls.at(-1),['assign',[5,[9],false,99]]);assert.deepEqual(w.selectedIds,[9]);
+ w.state.loc=4;assert.equal(w.canAssign,false);w.state.loc=5;
+ w.state.source=4;await w.dropProduct({preventDefault(){},stopPropagation(){},dataTransfer:{getData(){return 'product:9'}}},nodes.find(n=>n.id===5));await w.pendingConfirm();assert.deepEqual(calls.at(-1),['assign',[5,[9],false,99]]);
+ await w.goLocation(11);assert.equal(w.state.control,0);assert.equal(w.state.wh,6);assert.equal(w.state.block,7);assert.equal(w.state.loc,11);
+ await w.removeSelected(9);assert.deepEqual(w.selectedIds,[]);assert.equal(w.state.locations.length,0);
+ console.log('PASS: repeated selection, global lookup, grouped results, additive assignment, existing destination, catalog drag resets move, cross-root navigation, deselection');
+})().catch(e=>{console.error(e);process.exit(1)});

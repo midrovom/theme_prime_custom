@@ -1,0 +1,15 @@
+<odoo>
+ <record id="view_transcash_guide_radis_link" model="ir.ui.view">
+  <field name="name">transcash.guia.form.radis.dispatch.link</field><field name="model">transcash.guia</field>
+  <field name="inherit_id" ref="logistica_transcash.view_transcash_guia_form"/>
+  <field name="priority">99</field>
+  <field name="arch" type="xml">
+   <xpath expr="//form/header" position="inside">
+    <field name="radis_dispatch_count" invisible="1" groups="radis_warehouse_dispatch.group_operator"/>
+    <button name="action_open_radis_dispatches" type="object" string="Ver despacho RADIS" groups="radis_warehouse_dispatch.group_operator" invisible="not radis_dispatch_count"/>
+   </xpath>
+   <xpath expr="//form/sheet//field[@name='external_id_erp']" position="after"><field name="radis_origin" readonly="1"/></xpath>
+   <xpath expr="//field[@name='linea_ids']/list/field[@name='codigo']" position="after"><field name="product_id" optional="show" groups="base.group_user" options="{'no_open':True}"/></xpath>
+  </field>
+ </record>
+</odoo>

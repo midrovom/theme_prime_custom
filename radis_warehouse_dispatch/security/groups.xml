@@ -1,0 +1,6 @@
+<odoo>
+ <record id="category_dispatch" model="ir.module.category"><field name="name">RADIS Despachos</field><field name="sequence">36</field></record>
+ <record id="group_operator" model="res.groups"><field name="name">Preparador</field><field name="category_id" ref="category_dispatch"/><field name="implied_ids" eval="[(4,ref('radis_smart_warehouse.group_viewer'))]"/></record>
+ <record id="group_supervisor" model="res.groups"><field name="name">Supervisor logística</field><field name="category_id" ref="category_dispatch"/><field name="implied_ids" eval="[(4,ref('group_operator'))]"/></record>
+ <record id="group_admin" model="res.groups"><field name="name">Administrador despachos</field><field name="category_id" ref="category_dispatch"/><field name="implied_ids" eval="[(4,ref('group_supervisor')),(4,ref('radis_smart_warehouse.group_manager'))]"/><field name="users" eval="[(4,ref('base.user_admin'))]"/></record>
+</odoo>

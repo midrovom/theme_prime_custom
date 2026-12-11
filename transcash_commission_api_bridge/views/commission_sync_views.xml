@@ -6,6 +6,11 @@
         <field name="arch" type="xml">
             <xpath expr="//field[@name='date_to']" position="after">
                 <field name="company_id" groups="base.group_multi_company"/>
+                <field name="allow_empty_snapshot"/>
+                <field name="allow_unmatched_exclusions"/>
+            </xpath>
+            <xpath expr="//field[@name='created_count']" position="after">
+                <field name="removed_count" readonly="1"/>
             </xpath>
             <xpath expr="//sheet/group[1]" position="after">
                 <group string="API Administrator">
@@ -21,6 +26,9 @@
         <field name="model">commission.sync</field>
         <field name="inherit_id" ref="transcash_commission.view_commission_sync_list"/>
         <field name="arch" type="xml">
+            <xpath expr="//field[@name='created_count']" position="after">
+                <field name="removed_count" optional="show"/>
+            </xpath>
             <xpath expr="//field[@name='date_to']" position="after">
                 <field name="company_id" optional="hide" groups="base.group_multi_company"/>
             </xpath>

@@ -32,12 +32,16 @@ class PeriodDeclaration(models.Model):
         return {'type':'ir.actions.act_window','name':'Declaraciones de gastos personales','res_model':'radis.rdep.declaration','view_mode':'list,form','domain':[('period_id','=',self.id)]}
     def action_invite_ready(self):
         self._require_manager()
-        if not self._portal_is_open(): raise UserError('Habilite la recepción de declaraciones del período.')
-        rows=self.declaration_ids.filtered(lambda r:r.state=='draft' and r.email_verified and r.email and r.employee_id.complement_ids[:1].tax_invite_candidate and r._identity_ok())
+        blocker=self._portal_blocker()
+        if blocker: raise UserError(blocker)
+        pending=self.declaration_ids.filtered(lambda r:r.state=='draft')
+        rows=pending.filtered(lambda r:not r._invitation_blockers())
+        if not rows:
+            raise UserError('No hay declaraciones pendientes listas para invitar. Abra Revisar declaraciones y correos y consulte la columna Motivos pendientes.')
         count=0
         for r in rows:
             r.action_invite(); count+=1
-        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'Invitaciones en cola','message':f'{count} invitaciones preparadas. Revise correos pendientes y la cola de correo.','type':'success','sticky':True}}
+        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'Invitaciones en cola','message':f'{count} invitaciones preparadas; {len(pending)-count} pendientes con observaciones. Revise la cola de correo.','type':'success','sticky':True}}
 
 class Declaration(models.Model):
     _name='radis.rdep.declaration'
@@ -65,6 +69,10 @@ class Declaration(models.Model):
     tax_gross=fields.Float(compute='_compute_tax',string='Ingreso gravado estimado',digits=(16,2))
     tax_base=fields.Float(compute='_compute_tax',string='Base estimada',digits=(16,2))
     tax_candidate=fields.Boolean(compute='_compute_tax',string='Candidato vigente')
+    portal_status=fields.Selection(related='period_id.portal_status',string='Estado de recepción')
+    identity_current=fields.Boolean(compute='_compute_invitation_status',string='Identidad vigente')
+    invitation_ready=fields.Boolean(compute='_compute_invitation_status',string='Lista para invitar')
+    invitation_blockers=fields.Text(compute='_compute_invitation_status',string='Motivos pendientes')
     declaration_kind=fields.Selection([('actual','Gastos del ejercicio informado'),('projection','Proyección de gastos')],default='actual',required=True)
     phone=fields.Char('Teléfono de contacto')
     family_count=fields.Integer('Número de cargas declaradas')
@@ -92,6 +100,44 @@ class Declaration(models.Model):
     def _identity_ok(self):
         self.ensure_one(); e=self.employee_id
         return bool(self.identity_document and self.identity_code==e.codigo_persona and self.identity_document==e.identificacion and not e.source_missing)
+    def _invitation_blockers(self):
+        self.ensure_one()
+        issues=[]
+        e=self.employee_id
+        p=self.period_id
+        if self.state not in ('draft','invited'):
+            issues.append('Estado de declaración no permite invitar: debe estar pendiente o invitado.')
+        if not self._identity_ok():
+            if e.source_missing:
+                issues.append('Trabajador ausente de la última importación de nómina.')
+            if not self.identity_document:
+                issues.append('La declaración no tiene documento de identidad de origen.')
+            if self.identity_code!=e.codigo_persona or self.identity_document!=e.identificacion:
+                issues.append('La identidad de la declaración no coincide con la nómina actual. Revise con RRHH; no reasigne la cuenta.')
+        blocker=p._portal_blocker()
+        if blocker: issues.append(blocker)
+        if not self.tax_candidate:
+            c=e.complement_ids[:1]
+            if not p.tax_table_id:
+                issues.append('Falta asignar la tabla IR del ejercicio.')
+            elif not c or c.tax_preview_status=='missing':
+                issues.append('Faltan datos de nómina o complemento para evaluar el impuesto.')
+            else:
+                issues.append('No es candidato vigente: los ingresos gravados no superan la fracción básica del ejercicio (%s).' % p.tax_threshold)
+        if not EMAIL.fullmatch((self.email or '').strip().lower()):
+            issues.append('Correo vacío o con formato inválido.')
+        if not self.email_verified:
+            issues.append('Falta comprobar correo e identidad por RRHH.')
+        return issues
+
+    @api.depends('state','identity_code','identity_document','employee_id.codigo_persona','employee_id.identificacion','employee_id.source_missing','period_id.portal_open','period_id.portal_deadline','period_id.tax_table_id','tax_candidate','email','email_verified')
+    def _compute_invitation_status(self):
+        for r in self:
+            r.identity_current=r._identity_ok()
+            issues=r._invitation_blockers()
+            r.invitation_ready=not issues
+            r.invitation_blockers='\n'.join(issues) if issues else 'Sin bloqueos previos. Sujeto a validación de cuenta y configuración de correo.'
+
     def _manager(self):
         self.ensure_one()
         if not self.env.user.has_group('radis_rdep_ec.group_rdep_manager'): raise AccessError('Solo responsable RDEP.')
@@ -112,8 +158,9 @@ class Declaration(models.Model):
         self.ensure_one(); self.env.cr.execute('SELECT id FROM radis_rdep_declaration WHERE id=%s FOR UPDATE',[self.id]); self.invalidate_recordset()
     def action_invite(self):
         self._manager(); self._lock()
-        if self.state not in ('draft','invited') or not self._identity_ok() or not self.period_id._portal_is_open() or not self.tax_candidate:
-            raise UserError('La declaración debe estar pendiente, con identidad vigente, ser candidata y estar abierto el período.')
+        issues=self._invitation_blockers()
+        if issues:
+            raise UserError('No se puede enviar la invitación:\n- '+'\n- '.join(issues))
         email=(self.email or '').strip().lower()
         if not self.email_verified or not EMAIL.fullmatch(email): raise UserError('Verifique el correo y la identidad del trabajador.')
         base=self.env['ir.config_parameter'].sudo().get_param('web.base.url','').rstrip('/')

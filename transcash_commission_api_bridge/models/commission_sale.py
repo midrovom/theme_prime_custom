@@ -1,13 +1,13 @@
 import hashlib
 import json
-import logging
+import math
+from collections import Counter, defaultdict, deque
 import re
 import unicodedata
 from decimal import Decimal, InvalidOperation
 
-from odoo import api, fields, models
-
-_logger = logging.getLogger(__name__)
+from odoo import api, fields, models, _
+from odoo.exceptions import UserError
 
 API_SOURCE = "comisiones_transcash_retail"
 
@@ -131,152 +131,170 @@ class CommissionSale(models.Model):
         return hashlib.sha256(raw.encode("utf-8")).hexdigest()
 
     @api.model
-    def _bridge_backfill_legacy_keys(self, sync, incoming_hash_counts):
-        """Assign bridge keys to prior imports so the first upgraded re-sync is idempotent.
+    def _bridge_prepare_snapshot(self, rows, sync):
+        """Validate the entire remote dataset before changing a single sale."""
+        required = {
+            "Tipo", "Fecha_Registro", "Cliente", "CodVendedor", "localidad",
+            "nProducto", "Codproducto", "Origen", "Cantidad", "Total_Neto",
+            "Total_Precio", "Utilidad",
+        }
+        required_numbers = {"Cantidad", "Total_Neto", "Total_Precio", "Utilidad"}
+        def norm_key(value):
+            return re.sub(r"[^a-z0-9]", "", str(value or "").strip().lower())
 
-        Version 1.0.x used the base module fingerprint. Existing rows therefore do not
-        yet have ``api_bridge_key``. We backfill only the requested date interval and
-        only rows that retain the source payload. If the database already contains
-        duplicates from prior runs, they receive occurrences 1..N. A new API response
-        with N/2 genuine rows will match occurrences 1..N/2 and will not create more.
-        Existing historical duplicates are deliberately not deleted automatically.
-        """
-        if not sync or not sync.date_from or not sync.date_to or not incoming_hash_counts:
-            return
-
-        source_name = self._bridge_source_name(sync)
-        domain = [
-            ("registration_date", ">=", sync.date_from),
-            ("registration_date", "<=", sync.date_to),
-            ("api_bridge_key", "=", False),
-            ("raw_payload", "!=", False),
-        ]
-        legacy_sales = self.sudo().search(domain, order="id asc")
-        if not legacy_sales:
-            return
-
-        # Existing keys (if a previous upgraded synchronization already tagged some rows).
-        existing_key_records = self.sudo().search([
-            ("api_bridge_source", "=", source_name),
-            ("api_bridge_key", "!=", False),
-            ("registration_date", ">=", sync.date_from),
-            ("registration_date", "<=", sync.date_to),
-        ])
-        used_keys = set(existing_key_records.mapped("api_bridge_key"))
-        occurrence_by_hash = {}
-        tagged = 0
-
-        for sale in legacy_sales:
+        source = self._bridge_source_name(sync)
+        occurrences = Counter()
+        prepared = []
+        for index, row in enumerate(rows, 1):
             try:
-                payload = json.loads(sale.raw_payload or "{}")
-                mapping = self._row_as_mapping(payload)
+                if isinstance(row, dict):
+                    keys = {norm_key(key) for key in row}
+                    missing = sorted(key for key in required if norm_key(key) not in keys)
+                    if missing:
+                        raise UserError(_("Faltan columnas: %s") % ", ".join(missing))
+                elif not isinstance(row, (tuple, list)) or len(row) != len(SOURCE_FIELDS):
+                    raise UserError(_("Se esperan exactamente %s columnas, incluida Cantidad.") % len(SOURCE_FIELDS))
+                mapping = self._row_as_mapping(row)
+                if not str(mapping.get("Tipo") or "").strip() or not any(
+                    str(mapping.get(key) or "").strip() for key in ("Numero", "Factura")
+                ):
+                    raise UserError(_("Falta el tipo o la identificación del documento."))
+                for key in NUMERIC_FIELDS:
+                    value = mapping.get(key)
+                    if key in required_numbers and (value is None or str(value).strip() == ""):
+                        raise UserError(_("Falta el valor numérico de %s.") % key)
+                    if not math.isfinite(self._to_float(value)):
+                        raise UserError(_("El valor de %s no es un número finito.") % key)
+                vals = self._mapping_to_vals(mapping)
+                date = vals["registration_date"]
+                if not date or not sync.date_from <= date <= sync.date_to:
+                    raise UserError(_("Fecha de registro fuera del rango solicitado: %s") % date)
                 row_hash = self._bridge_row_hash(mapping)
-                # Ignore unrelated/manual payloads not present in the current API batch.
-                if row_hash not in incoming_hash_counts:
-                    continue
-                occurrence = occurrence_by_hash.get(row_hash, 0) + 1
-                key = self._bridge_key(row_hash, occurrence)
-                while key in used_keys:
-                    occurrence += 1
-                    key = self._bridge_key(row_hash, occurrence)
-                occurrence_by_hash[row_hash] = occurrence
-                used_keys.add(key)
-                sale.sudo().write({
-                    "api_bridge_source": source_name,
+                occurrences[row_hash] += 1
+                key = self._bridge_key(row_hash, occurrences[row_hash])
+                vals.update({
+                    "api_bridge_source": source,
                     "api_bridge_key": key,
+                    "fingerprint": hashlib.sha1(
+                        ("api-bridge:%s:%s" % (source, key)).encode("utf-8")
+                    ).hexdigest(),
+                    "sync_id": sync.id,
                 })
-                tagged += 1
-            except Exception:
-                _logger.exception(
-                    "No se pudo generar clave bridge para venta histórica ID %s",
-                    sale.id,
-                )
-        if tagged:
-            _logger.info(
-                "API bridge: %s ventas históricas etiquetadas para deduplicación (%s - %s)",
-                tagged,
-                sync.date_from,
-                sync.date_to,
-            )
+                prepared.append((row_hash, vals))
+            except Exception as exc:
+                raise UserError(_("Fila %(row)s inválida: %(error)s") % {
+                    "row": index, "error": str(exc),
+                }) from exc
+        return prepared
+
+    @api.model
+    def _bridge_snapshot_domain(self, sync):
+        """Scope to the API and company, including identifiable legacy imports."""
+        source = self._bridge_source_name(sync)
+        company_id = sync.company_id.id
+        date_domain = [
+            ("registration_date", ">=", sync.date_from),
+            ("registration_date", "<=", sync.date_to),
+        ]
+        # A previous version backfilled source keys without checking the company.
+        # Never guess when the historical sync and source disagree.
+        Audit = self.sudo()
+        conflict = Audit.search(date_domain + [
+            "|",
+            "&", ("api_bridge_source", "=", source),
+            "&", ("sync_id.company_id", "!=", False),
+                 ("sync_id.company_id", "!=", company_id),
+            "&", ("api_bridge_source", "=like", API_SOURCE + ":%"),
+            "&", ("api_bridge_source", "!=", source),
+                 ("sync_id.company_id", "=", company_id),
+        ], limit=1)
+        if conflict:
+            raise UserError(_(
+                "La venta ID %s tiene un origen API y una compañía de sincronización contradictorios. "
+                "Revise su procedencia antes de reemplazar el período."
+            ) % conflict.id)
+        ambiguous = Audit.search(date_domain + [
+            ("api_bridge_source", "=", False),
+            ("sync_id.company_id", "=", False),
+            "|", ("raw_payload", "!=", False), ("sync_id", "!=", False),
+        ], limit=1)
+        if ambiguous:
+            raise UserError(_(
+                "La venta histórica ID %s tiene datos importados pero no identifica una compañía/fuente. "
+                "No se eliminará información de procedencia incierta. Revise la venta y su sincronización."
+            ) % ambiguous.id)
+        return date_domain + [
+            "|", ("api_bridge_source", "=", source),
+            "&", ("api_bridge_source", "=", False),
+                 ("sync_id.company_id", "=", company_id),
+        ]
+
+    @api.model
+    def _bridge_preserve_manual_exclusions(self, previous, prepared, sync):
+        """Keep manual sale exclusions; never silently start paying an excluded row."""
+        incoming = defaultdict(deque)
+        for row_hash, vals in prepared:
+            incoming[row_hash].append(vals)
+        unmatched = []
+        for sale in previous.filtered(lambda row: row.excluded or row.exclusion_reason):
+            try:
+                row_hash = self._bridge_row_hash(self._row_as_mapping(json.loads(sale.raw_payload)))
+            except (TypeError, ValueError, UserError):
+                row_hash = None
+            if row_hash and incoming[row_hash]:
+                vals = incoming[row_hash].popleft()
+                vals.update({"excluded": sale.excluded, "exclusion_reason": sale.exclusion_reason})
+            else:
+                unmatched.append(sale.id)
+        if unmatched and not sync.allow_unmatched_exclusions:
+            raise UserError(_(
+                "Hay exclusiones manuales sin coincidencia en la respuesta nueva (ventas ID: %s). "
+                "Revise si cambiaron o desaparecieron los documentos. Solo después de revisar, "
+                "autorice descartar las exclusiones sin coincidencia en la sincronización."
+            ) % ", ".join(map(str, unmatched[:10])))
+        return len(unmatched)
+
+    @api.model
+    def _bridge_replace_snapshot(self, rows, sync):
+        """Called exclusively by run_sync, inside the outer atomic savepoint."""
+        domain = self._bridge_snapshot_domain(sync)
+        previous = self.sudo().search(domain, order="id")
+        # Read via sudo for complete scope, but execute deletes and inserts with
+        # the actual user rights, not sudo.
+        previous = self.browse(previous.ids)
+        if not rows and previous and not sync.allow_empty_snapshot:
+            raise UserError(_(
+                "La API devolvió cero ventas. Se conservaron las ventas existentes. "
+                "Si comprobó que el período realmente está vacío, habilite 'Autorizar respuesta vacía' "
+                "en el registro de sincronización y vuelva a ejecutarlo."
+            ))
+        prepared = self._bridge_prepare_snapshot(rows, sync)
+        unmatched = self._bridge_preserve_manual_exclusions(previous, prepared, sync)
+        removed = len(previous)
+        if previous:
+            previous.unlink()
+        # Odoo create_multi preserves all master-data hooks, including clients.
+        # No per-row savepoints: any failure rolls back the entire replacement.
+        batch_size = 500
+        created = 0
+        for start in range(0, len(prepared), batch_size):
+            batch = [vals for _, vals in prepared[start:start + batch_size]]
+            # Include archived masters so their unique codes/names are reused,
+            # rather than attempting to create duplicates during a reload.
+            records = self.with_context(active_test=False).create(batch)
+            if len(records) != len(batch):
+                raise UserError(_("La cantidad de ventas insertadas no coincide con el lote recibido."))
+            created += len(records)
+        self.flush_model()
+        actual = self.sudo().search_count(domain)
+        if created != len(rows) or actual != len(rows):
+            raise UserError(_("La cantidad final de ventas no coincide con la respuesta de la API."))
+        return {"created": created, "skipped": 0, "errors": [],
+                "removed": removed, "unmatched_exclusions": unmatched}
 
     @api.model
     def import_rows(self, rows, sync=None):
-        """Idempotent import for the commission API bridge.
-
-        For non-bridge calls, preserve the base module behavior. For bridge syncs, use
-        a canonical row key that is insensitive to harmless representation changes
-        (padding, case, numeric formatting and date formatting).
-        """
-        if not sync or "api_request_url" not in sync._fields:
-            return super().import_rows(rows, sync=sync)
-
-        created = 0
-        skipped = 0
-        errors = []
-        prepared = []
-        occurrence_by_hash = {}
-        incoming_hash_counts = {}
-
-        # Normalize once. This avoids one database lookup per API line.
-        for idx, row in enumerate(rows or [], start=1):
-            try:
-                mapping = self._row_as_mapping(row)
-                row_hash = self._bridge_row_hash(mapping)
-                occurrence = occurrence_by_hash.get(row_hash, 0) + 1
-                occurrence_by_hash[row_hash] = occurrence
-                incoming_hash_counts[row_hash] = occurrence
-                prepared.append((idx, mapping, row_hash, occurrence))
-            except Exception as exc:
-                _logger.exception("Error preparando fila API de comisión %s", idx)
-                errors.append("Fila %s: %s" % (idx, exc))
-
-        # Make existing 1.0.x data recognizable before checking new keys.
-        self._bridge_backfill_legacy_keys(sync, incoming_hash_counts)
-
-        source_name = self._bridge_source_name(sync)
-        incoming_keys = [
-            self._bridge_key(row_hash, occurrence)
-            for _idx, _mapping, row_hash, occurrence in prepared
-        ]
-
-        existing_keys = set()
-        # PostgreSQL/Odoo handles a few thousand values well; chunk to stay safe with
-        # very large periods and avoid oversized SQL IN clauses.
-        chunk_size = 2000
-        for start in range(0, len(incoming_keys), chunk_size):
-            chunk = incoming_keys[start:start + chunk_size]
-            if not chunk:
-                continue
-            records = self.sudo().search([
-                ("api_bridge_source", "=", source_name),
-                ("api_bridge_key", "in", chunk),
-            ])
-            existing_keys.update(records.mapped("api_bridge_key"))
-
-        for idx, mapping, row_hash, occurrence in prepared:
-            bridge_key = self._bridge_key(row_hash, occurrence)
-            if bridge_key in existing_keys:
-                skipped += 1
-                continue
-            try:
-                vals = self._mapping_to_vals(mapping)
-                vals.update({
-                    "api_bridge_source": source_name,
-                    "api_bridge_key": bridge_key,
-                    # Keep the original base constraint deterministic for new rows too.
-                    "fingerprint": hashlib.sha1(
-                        ("api-bridge:%s:%s" % (source_name, bridge_key)).encode("utf-8")
-                    ).hexdigest(),
-                })
-                if sync:
-                    vals["sync_id"] = sync.id
-                # Savepoint keeps one malformed row from rolling back the whole period.
-                with self.env.cr.savepoint():
-                    self.create(vals)
-                existing_keys.add(bridge_key)
-                created += 1
-            except Exception as exc:
-                _logger.exception("Error importing commission API row %s", idx)
-                errors.append("Fila %s: %s" % (idx, exc))
-
-        return {"created": created, "skipped": skipped, "errors": errors}
+        """Retain direct non-sync imports; do not allow an incremental sync path."""
+        if sync:
+            raise UserError(_("Las importaciones vinculadas a una sincronización deben usar commission.sync.run_sync()."))
+        return super().import_rows(rows, sync=sync)

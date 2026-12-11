@@ -1,0 +1,16 @@
+<odoo>
+ <menuitem id="menu_dispatch" name="Despachos" parent="radis_smart_warehouse.menu_root" sequence="30" groups="group_operator"/>
+ <menuitem id="menu_pending" name="Documentos pendientes ERP" parent="menu_dispatch" action="action_pending" sequence="10" groups="group_supervisor"/>
+ <menuitem id="menu_preparing" name="En preparación" parent="menu_dispatch" action="action_dispatch_preparing" sequence="20" groups="group_supervisor"/>
+ <menuitem id="menu_ready" name="Por confirmar" parent="menu_dispatch" action="action_dispatch_ready" sequence="30"/>
+ <menuitem id="menu_generate" name="Generar guías por lote" parent="menu_dispatch" action="action_batch_wizard" sequence="40" groups="group_supervisor"/>
+ <menuitem id="menu_batches" name="Lotes de transporte" parent="menu_dispatch" action="action_batches" sequence="50" groups="group_supervisor"/>
+ <menuitem id="menu_confirmed" name="Guías confirmadas" parent="menu_dispatch" action="action_dispatch_confirmed" sequence="60"/>
+ <menuitem id="menu_history" name="Historial de despachos" parent="menu_dispatch" action="action_dispatch_history" sequence="70"/>
+ <menuitem id="menu_settings" name="Configuración despachos" parent="menu_dispatch" sequence="90" groups="group_admin"/>
+ <menuitem id="menu_config" name="Conexión ERP" parent="menu_settings" action="action_config" sequence="10"/>
+ <menuitem id="menu_grants" name="Permisos por bodega" parent="menu_settings" action="action_grants" sequence="20"/>
+ <menuitem id="menu_carrier" name="Transportistas" parent="menu_settings" action="action_carrier" sequence="30"/>
+ <menuitem id="menu_driver" name="Choferes" parent="menu_settings" action="action_driver" sequence="40"/>
+ <menuitem id="menu_vehicle" name="Vehículos" parent="menu_settings" action="action_vehicle" sequence="50"/>
+</odoo>
