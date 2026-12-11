@@ -1,3 +1,4 @@
 <odoo noupdate="1">
  <record id="cron_dispatch_process" model="ir.cron"><field name="name">RADIS: registrar despachos y guías ERP</field><field name="model_id" ref="model_radis_dispatch"/><field name="state">code</field><field name="code">model._cron_process()</field><field name="interval_number">1</field><field name="interval_type">minutes</field><field name="user_id" ref="base.user_root"/><field name="active" eval="True"/></record>
+ <record id="cron_dispatch_publish_local" model="ir.cron"><field name="name">RADIS: publicar guías confirmadas en Logística</field><field name="model_id" ref="model_radis_dispatch"/><field name="state">code</field><field name="code">model._cron_publish_local()</field><field name="interval_number">1</field><field name="interval_type">minutes</field><field name="user_id" ref="base.user_root"/><field name="active" eval="True"/></record>
 </odoo>

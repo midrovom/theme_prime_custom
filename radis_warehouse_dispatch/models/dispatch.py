@@ -31,6 +31,10 @@ class Dispatch(models.Model):
     invoice_number = fields.Char('Factura',required=True,index=True)
     invoice_date = fields.Date('Fecha factura',required=True)
     invoice_key = fields.Char('Clave factura')
+    local_source = fields.Boolean('Origen local', readonly=True, copy=False, index=True)
+    customer_partner_id = fields.Many2one('res.partner', string='Cliente Odoo', ondelete='restrict', check_company=True, readonly=True, index=True)
+    customer_code = fields.Char('Código cliente ERP', readonly=True)
+    destination_code = fields.Char('Código destino ERP', readonly=True)
     customer_name = fields.Char('Cliente',required=True)
     customer_id_number = fields.Char('Identificación cliente',required=True)
     destination = fields.Char('Destino',required=True)
@@ -41,8 +45,8 @@ class Dispatch(models.Model):
     state = fields.Selection(STATES,default='preparing',required=True,index=True)
     line_ids = fields.One2many('radis.dispatch.line','dispatch_id',string='Productos')
     event_ids = fields.One2many('radis.dispatch.event','dispatch_id',string='Auditoría')
-    total_picked = fields.Integer('Unidades recogidas',compute='_totals',store=True)
-    total_pending = fields.Integer('Pendiente ERP (última consulta)',compute='_totals',store=True)
+    total_picked = fields.Float('Unidades recogidas',compute='_totals',store=True)
+    total_pending = fields.Float('Pendiente ERP (última consulta)',compute='_totals',store=True)
     batch_id = fields.Many2one('radis.dispatch.batch',string='Lote',ondelete='restrict',index=True)
     guide_number = fields.Char('Número guía',copy=False,index=True)
     access_key = fields.Char('Clave de acceso',copy=False,index=True)
@@ -87,7 +91,10 @@ class Dispatch(models.Model):
             date=fields.Date.to_date(info['fecha'])
         except ValueError:
             raise UserError(_('Fecha de factura inválida.')) from None
-        vals=dict(name=self.env['ir.sequence'].sudo().next_by_code('radis.dispatch') or 'DSP-'+uuid.uuid4().hex[:10], uid=str(uuid.uuid4()),
+        local = cfg.logistics_source == 'dispatch'
+        if local and (not info['cliente']['codigo'] or not info['cliente']['destino_codigo'] or any(not l['unidad_informada'] for l in info['productos'] if l['cantidad_pendiente'])):
+            raise UserError(_('El ERP debe informar código de cliente, código de destino y unidad de cada línea.'))
+        vals=dict(local_source=local, customer_code=info['cliente']['codigo'], destination_code=info['cliente']['destino_codigo'], name=self.env['ir.sequence'].sudo().next_by_code('radis.dispatch') or 'DSP-'+uuid.uuid4().hex[:10], uid=str(uuid.uuid4()),
             company_id=control.company_id.id,control_id=control.id,company_code=cfg.company_code,document_id=doc,invoice_number=info['numero_factura'],invoice_date=date,
             invoice_key=info['clave_factura'],customer_name=info['cliente']['nombre'],customer_id_number=info['cliente']['identificacion'],destination=info['cliente']['direccion'],city=info['cliente']['ciudad'],owner_id=self.env.uid,
             line_ids=[fields.Command.create(self._line_vals(l,control.company_id)) for l in info['productos'] if l['cantidad_pendiente']])
@@ -96,13 +103,15 @@ class Dispatch(models.Model):
                 rec=self.sudo().create(vals)
         except IntegrityError:
             raise UserError(_('Otro usuario inició este documento simultáneamente. Actualice la consulta.')) from None
+        if local:
+            rec._prepare_local_identity()
         rec._event('Inicio de preparación',actor=self.env.uid)
         return rec.with_env(self.env)
 
     @api.model
     def _line_vals(self,l,company):
         products=self.env['product.product'].search([('default_code','=',l['sku']),('company_id','in',[False,company.id])],limit=2)
-        return dict(line_key=l['linea_id'],sku=l['sku'],description=l['descripcion'],product_id=products.id if len(products)==1 else False,
+        return dict(unit=l['unidad'], line_key=l['linea_id'],sku=l['sku'],description=l['descripcion'],product_id=products.id if len(products)==1 else False,
             sold=l['cantidad_facturada'],sent=l['cantidad_despachada'],pending=l['cantidad_pendiente'],requires_serial=l['requiere_serie'])
 
     def _guard(self, supervisor=False, owner=False):
@@ -141,7 +150,7 @@ class Dispatch(models.Model):
         return {'bodega':self.control_id.code,'tipo_documento':'FA','documento_id':self.document_id}
 
     def _picks(self):
-        return [{'linea_id':l.line_key,'sku':l.sku,'cantidad':l.picked,'requiere_serie':l.requires_serial,
+        return [{'linea_id':l.line_key,'sku':l.sku,'cantidad':l.picked,'requiere_serie':l.requires_serial,'unidad':l.unit or 'unidad',
                  'series':l.serial_ids.sorted('id').mapped('serial')} for l in self.line_ids]
 
     def _refresh(self, complete=False, verify_serials=False, validate=True):
@@ -152,7 +161,7 @@ class Dispatch(models.Model):
         by_id={l['linea_id']:l for l in info['productos']}
         for line in self.line_ids:
             l=by_id.get(line.line_key)
-            if l and l['sku']==line.sku and l['requiere_serie']==line.requires_serial:
+            if l and l['sku']==line.sku and l['requiere_serie']==line.requires_serial and l['unidad']==(line.unit or 'unidad'):
                 line.sudo().write(dict(sold=l['cantidad_facturada'],sent=l['cantidad_despachada'],pending=l['cantidad_pendiente']))
             else:
                 line.sudo().write({'pending':0})
@@ -243,10 +252,11 @@ class DispatchLine(models.Model):
     sku=fields.Char('SKU',required=True,index=True)
     description=fields.Char('Producto ERP',required=True)
     product_id=fields.Many2one('product.product',string='Producto Odoo',ondelete='restrict')
-    sold=fields.Integer('Facturado')
-    sent=fields.Integer('Despachado ERP')
-    pending=fields.Integer('Pendiente ERP')
-    picked=fields.Integer('Recogido')
+    unit=fields.Selection([(u,u) for u in logic.UNITS], string='Unidad', default='unidad', required=True)
+    sold=fields.Float('Facturado', digits=(16,3))
+    sent=fields.Float('Despachado ERP', digits=(16,3))
+    pending=fields.Float('Pendiente ERP', digits=(16,3))
+    picked=fields.Float('Recogido', digits=(16,3))
     requires_serial=fields.Boolean('Requiere serie')
     serial_ids=fields.One2many('radis.dispatch.serial','line_id',string='Series')
     location_ids=fields.Many2many('radis.warehouse.node',compute='_locations',string='Ubicaciones sugeridas')
@@ -257,8 +267,11 @@ class DispatchLine(models.Model):
         A=self.env['radis.warehouse.assignment']
         for l in self:
             # Resolve exact SKU on each lookup; catalog may change after preparation.
-            candidates=self.env['product.product'].search([('default_code','=',l.sku),('company_id','in',[False,l.dispatch_id.company_id.id])],limit=2)
-            p=candidates if len(candidates)==1 else candidates.browse()
+            if l.dispatch_id.local_source:
+                p=l.product_id
+            else:
+                candidates=self.env['product.product'].search([('default_code','=',l.sku),('company_id','in',[False,l.dispatch_id.company_id.id])],limit=2)
+                p=candidates if len(candidates)==1 else candidates.browse()
             locations=A.search([('company_id','=',l.dispatch_id.company_id.id),('physical_root_id','=',l.dispatch_id.control_id.physical_root_id.id),('product_id','=',p.id)]).location_id if p else self.env['radis.warehouse.node']
             l.location_ids=locations
             l.location_paths='\n'.join(sorted(locations.mapped('full_code'))) or ('SKU sin ubicación asignada' if p else 'SKU no encontrado o duplicado en Odoo')
@@ -278,6 +291,9 @@ class DispatchLine(models.Model):
 
     def action_map(self):
         self.ensure_one(); self.check_access('read'); self.dispatch_id._guard()
+        if self.dispatch_id.local_source:
+            if not self.product_id: raise UserError(_('SKU no homologado.'))
+            return self.product_id.action_radis_locations()
         products=self.env['product.product'].search([('default_code','=',self.sku),('company_id','in',[False,self.dispatch_id.company_id.id])],limit=2)
         if len(products)!=1: raise UserError(_('SKU no identificado de forma única en Odoo.'))
         return products.action_radis_locations()

@@ -32,6 +32,6 @@ for f,ref in refs:
     if '.' not in ref: assert ref in ids or ref in models,(f,ref)
 with (root/'security/ir.model.access.csv').open() as f:
     for row in csv.DictReader(f):
-        assert row['model_id:id'] in models,row
+        assert row['model_id:id'] in models or row['model_id:id'].startswith('transcash_guias_api.model_tc_'),row
         assert row['group_id:id'] in ids,row
 print(f'OK: {len(list(root.rglob("*.py")))} archivos Python, {len(list(root.rglob("*.xml")))} XML, {len(ids)} identificadores y referencias, ACL y botones.')

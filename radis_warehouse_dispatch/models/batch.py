@@ -17,9 +17,15 @@ class Batch(models.Model):
     # Intersection of authorized users, not union. No partial leakage of multi-warehouse lots.
     allowed_user_ids=fields.Many2many('res.users','radis_dispatch_batch_user_rel','batch_id','user_id',compute='_compute_allowed',store=True)
     dispatch_ids=fields.One2many('radis.dispatch','batch_id',string='Despachos')
-    carrier_id=fields.Many2one('radis.dispatch.carrier',string='Transporte',ondelete='restrict',required=True)
-    driver_id=fields.Many2one('radis.dispatch.driver',string='Chofer',ondelete='restrict',required=True)
-    vehicle_id=fields.Many2one('radis.dispatch.vehicle',string='Vehículo',ondelete='restrict',required=True)
+    carrier_id=fields.Many2one('radis.dispatch.carrier',string='Transporte R1.0 (histórico)',ondelete='restrict',readonly=True)
+    tc_transport_id=fields.Many2one('tc.transport',string='Transporte compartido',ondelete='set null',check_company=True)
+    driver_id=fields.Many2one('radis.dispatch.driver',string='Chofer R1.0 (histórico)',ondelete='restrict',readonly=True)
+    tc_driver_id=fields.Many2one('tc.driver',string='Chofer compartido',ondelete='set null',check_company=True)
+    vehicle_id=fields.Many2one('radis.dispatch.vehicle',string='Vehículo R1.0 (histórico)',ondelete='restrict',readonly=True)
+    tc_vehicle_id=fields.Many2one('tc.vehicle',string='Vehículo compartido',ondelete='set null',check_company=True)
+    carrier_label=fields.Char('Transporte',compute='_transport_labels')
+    driver_label=fields.Char('Chofer',compute='_transport_labels')
+    vehicle_label=fields.Char('Placa',compute='_transport_labels')
     locality_code=fields.Char('Localidad ERP',required=True)
     locality_name=fields.Char('Localidad',required=True)
     establishment=fields.Char('Establecimiento',required=True)
@@ -37,6 +43,21 @@ class Batch(models.Model):
     confirmed_count=fields.Integer('Confirmados',compute='_counts')
     error_count=fields.Integer('Errores',compute='_counts')
     state=fields.Selection([('processing','Procesando'),('partial','Confirmado parcialmente'),('attention','Requiere atención'),('done','Confirmado'),('cancelled','Cerrado sin confirmaciones')],compute='_counts',string='Estado')
+
+    @api.depends('frozen')
+    def _transport_labels(self):
+        for b in self:
+            data=b.frozen or {}
+            b.carrier_label=(data.get('transportista') or {}).get('nombre')
+            b.driver_label=(data.get('chofer') or {}).get('nombre')
+            b.vehicle_label=(data.get('vehiculo') or {}).get('placa')
+
+    @api.constrains('company_id','tc_transport_id','tc_driver_id','tc_vehicle_id')
+    def _check_shared_company(self):
+        for b in self:
+            for r in (b.tc_transport_id,b.tc_driver_id,b.tc_vehicle_id):
+                if r and r.company_id != b.company_id:
+                    raise UserError(_('El maestro logístico pertenece a otra compañía.'))
 
     @api.depends('control_ids','control_ids.dispatch_user_ids')
     def _compute_allowed(self):
@@ -64,6 +85,7 @@ class Batch(models.Model):
     def action_process(self):
         self._guard()
         # Actual ERP processing, bounded to one step per call; cron continues the rest.
+        self.env['radis.dispatch.config']._for_company(self.company_id)
         d=self.dispatch_ids.filtered(lambda x:x.state in ('queued','validated','reserved','uncertain') and (not x.retry_at or x.retry_at<=fields.Datetime.now()))[:1]
         if d: d.sudo()._process_step()
         return True
@@ -124,7 +146,14 @@ class DispatchProcessing(models.Model):
             if response.get('clave_acceso')!=self.access_key or not self.access_key:
                 raise UserError(_('Clave de acceso no coincide en la confirmación ERP.'))
             erp_id=validated(logic.text,response.get('despacho_erp'),'despacho_erp',160)
-            self.write({'state':'confirmed','erp_dispatch_id':erp_id,'confirmed_at':fields.Datetime.now(),
+            external=response.get('guia_id_externo')
+            if external is not None and not self.local_source:
+                external=validated(logic.text,external,'guia_id_externo',160)
+            if self.local_source and (not isinstance(external,str) or not external.strip() or len(external.strip())>160):
+                external=False
+            elif self.local_source:
+                external=external.strip()
+            self.write({'state':'confirmed','erp_dispatch_id':erp_id,'erp_guide_external_id':external or False,'confirmed_at':fields.Datetime.now(),
                         'electronic_state':'pending','erp_result':response,'last_error':False,'retry_at':False})
             self.line_ids.serial_ids.write({'active_hold':False})
             self._event('Despacho registrado por ERP: '+erp_id)
@@ -152,6 +181,10 @@ class DispatchProcessing(models.Model):
                         detail['cliente']['direccion']!=self.destination or
                         detail['clave_factura']!=self.invoice_key):
                         raise UserError(_('Factura cambió sustento/destino o falta su clave de acceso.'))
+                    if self.local_source:
+                        self._check_local_detail(detail)
+                        self._prepare_local_identity()
+                        self._prepare_local_transport()
                     if self.batch_id.start_date < fields.Date.context_today(self.with_context(tz='America/Guayaquil')):
                         raise UserError(_('Fecha de inicio vencida; genere un nuevo lote.'))
                     self.write({'state':'validated','last_error':False,'retry_at':False})
@@ -184,14 +217,15 @@ class DispatchProcessing(models.Model):
     def _cron_process(self):
         # One job step per cron transaction. The ERP must provide durable idempotency.
         # SKIP LOCKED allows cron and a manual supervisor to coexist.
-        self.env.cr.execute("""SELECT id FROM radis_dispatch WHERE state IN ('queued','validated','reserved','uncertain')
+        self.env.cr.execute("""SELECT id FROM radis_dispatch WHERE EXISTS (SELECT 1 FROM radis_dispatch_config c WHERE c.company_id=radis_dispatch.company_id AND c.active AND c.api_ready AND c.company_code=radis_dispatch.company_code) AND state IN ('queued','validated','reserved','uncertain')
             AND (retry_at IS NULL OR retry_at <= (now() AT TIME ZONE 'UTC'))
             ORDER BY CASE WHEN state='uncertain' THEN 1 ELSE 0 END, id
             LIMIT 1 FOR UPDATE SKIP LOCKED""")
         row=self.env.cr.fetchone()
         if row:
             d=self.sudo().browse(row[0]); d.with_company(d.company_id)._process_step()
-        remaining=self.sudo().search_count([('state','in',('queued','validated','reserved','uncertain')),'|',('retry_at','=',False),('retry_at','<=',fields.Datetime.now())])
+        self.env.cr.execute("""SELECT count(*) FROM radis_dispatch d WHERE EXISTS (SELECT 1 FROM radis_dispatch_config c WHERE c.company_id=d.company_id AND c.active AND c.api_ready AND c.company_code=d.company_code) AND d.state IN ('queued','validated','reserved','uncertain') AND (d.retry_at IS NULL OR d.retry_at <= (now() AT TIME ZONE 'UTC'))""")
+        remaining=self.env.cr.fetchone()[0]
         self.env['ir.cron']._notify_progress(done=1 if row else 0,remaining=remaining)
 
     def action_close_rejected(self):

@@ -1,5 +1,4 @@
-import requests
-from urllib.parse import urlsplit
+from . import api_contract
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError, ValidationError, AccessError
 
@@ -42,44 +41,103 @@ class ERPConfig(models.Model):
     company_id = fields.Many2one('res.company', required=True, default=lambda s:s.env.company, ondelete='restrict')
     name = fields.Char(default='Integración ERP', required=True)
     company_code = fields.Char('Código empresa ERP', required=True)
-    base_url = fields.Char('URL base HTTPS', required=True)
-    token = fields.Char('Token Bearer', required=True, copy=False, groups=ADM)
-    timeout = fields.Integer('Tiempo de espera (segundos)', default=15, required=True)
+    base_url = fields.Char('URL antigua (no utilizada)', readonly=True)
+    token = fields.Char('Token antiguo (no utilizado)', copy=False, groups=ADM, readonly=True)
+    timeout = fields.Integer('Timeout antiguo (no utilizado)', default=15, readonly=True)
+    payload_argument = fields.Char('Argumento JSON de call_api', groups=ADM, help='Nombre exacto del parámetro de cuerpo POST del API Administrator. Confirmar en su código antes de configurar.')
+    api_ping = fields.Char('Prueba de conexión', default='radis_dispatch_ping', groups=ADM)
+    api_facturas_pendientes = fields.Char('Facturas pendientes', default='radis_dispatch_facturas_pendientes', groups=ADM)
+    api_facturas_detalle = fields.Char('Detalle factura', default='radis_dispatch_facturas_detalle', groups=ADM)
+    api_series_validar = fields.Char('Validar series', default='radis_dispatch_series_validar', groups=ADM)
+    api_localidades = fields.Char('Localidades', default='radis_dispatch_localidades', groups=ADM)
+    api_guias_ultima = fields.Char('Última guía', default='radis_dispatch_guias_ultima', groups=ADM)
+    api_guias_reservar = fields.Char('Reservar guía', default='radis_dispatch_guias_reservar', groups=ADM)
+    api_despachos_confirmar = fields.Char('Confirmar despacho', default='radis_dispatch_confirmar', groups=ADM)
+    api_despachos_estado = fields.Char('Estado despacho', default='radis_dispatch_estado', groups=ADM)
+    api_guias_estado = fields.Char('Estado electrónico', default='radis_dispatch_guias_estado', groups=ADM)
+    logistics_source = fields.Selection([('erp','Importación ERP (histórico)'),('dispatch','Despachos Odoo')], string='Origen de nuevas guías logísticas', default='erp', required=True, help='Active Despachos Odoo al realizar el corte operativo por compañía.')
+    api_enabled = fields.Boolean('Habilitar operación ERP', default=False, help='Active únicamente después de validar los servicios y probar ping.')
+    api_ready = fields.Boolean('Integración configurada', compute='_compute_api_ready', store=True)
     active = fields.Boolean(default=True)
     _sql_constraints = [('company_unique','unique(company_id)','Solo una configuración por empresa.')]
 
-    @api.constrains('base_url','timeout','company_code')
+    def _service_names(self):
+        self.ensure_one()
+        return {'ping': self.api_ping, 'facturas/pendientes': self.api_facturas_pendientes, 'facturas/detalle': self.api_facturas_detalle, 'series/validar': self.api_series_validar, 'localidades': self.api_localidades, 'guias/ultima': self.api_guias_ultima, 'guias/reservar': self.api_guias_reservar, 'despachos/confirmar': self.api_despachos_confirmar, 'despachos/estado': self.api_despachos_estado, 'guias/estado': self.api_guias_estado}
+
+    @api.depends('payload_argument', 'api_enabled', 'active', 'api_ping', 'api_facturas_pendientes', 'api_facturas_detalle', 'api_series_validar', 'api_localidades', 'api_guias_ultima', 'api_guias_reservar', 'api_despachos_confirmar', 'api_despachos_estado', 'api_guias_estado')
+    def _compute_api_ready(self):
+        for r in self:
+            try:
+                api_contract.validate_mapping(r._service_names(), r.payload_argument)
+                r.api_ready = bool(r.active and r.api_enabled)
+            except ValueError:
+                r.api_ready = False
+
+    @api.constrains('company_code','payload_argument','api_enabled','api_ping', 'api_facturas_pendientes', 'api_facturas_detalle', 'api_series_validar', 'api_localidades', 'api_guias_ultima', 'api_guias_reservar', 'api_despachos_confirmar', 'api_despachos_estado', 'api_guias_estado')
     def _validate(self):
         for r in self:
-            u = urlsplit(r.base_url or '')
-            if u.scheme != 'https' or not u.hostname or u.username or u.password or u.query or u.fragment or not 3 <= r.timeout <= 60 or not r.company_code.strip():
-                raise ValidationError(_('Configure URL HTTPS sin credenciales, parámetros ni fragmentos, empresa y timeout de 3–60 segundos.'))
+            if not (r.company_code or '').strip():
+                raise ValidationError(_('Indique código ERP.'))
+            if r.payload_argument or r.api_enabled:
+                try:
+                    api_contract.validate_mapping(r._service_names(), r.payload_argument)
+                except ValueError as exc:
+                    raise ValidationError(str(exc)) from None
 
     @api.model
     def _for_company(self, company):
-        cfg = self.sudo().search([('company_id','=',company.id),('active','=',True)],limit=1)
+        cfg = self.sudo().search([('company_id','=',company.id),('active','=',True),('api_ready','=',True)],limit=1)
         if not cfg:
-            raise UserError(_('No existe conexión ERP activa para esta empresa.'))
+            raise UserError(_('Configure API Administrator y el argumento POST para esta empresa antes de operar.'))
         return cfg
 
-    def _request(self, endpoint, payload=None):
+    def _api_record(self, endpoint):
         self.ensure_one()
-        # Endpoints are internal constants, never caller-provided URLs.
-        allowed = {'ping','facturas/pendientes','facturas/detalle','series/validar','localidades','guias/ultima','guias/reservar','despachos/confirmar','despachos/estado','guias/estado'}
-        if endpoint not in allowed:
+        if not self.active:
+            raise UserError(_('Integración API Administrator sin configurar.'))
+        if endpoint not in api_contract.DEFAULT_NAMES:
             raise UserError(_('Servicio ERP no permitido.'))
         try:
-            with requests.post(self.base_url.rstrip('/')+'/'+endpoint, json=dict(payload or {}, empresa=self.company_code),
-                headers={'Authorization':'Bearer '+self.token,'Accept':'application/json'},
-                timeout=(min(5,self.timeout),self.timeout), allow_redirects=False) as response:
-                if response.status_code != 200:
-                    raise UserError(_('ERP devolvió HTTP %s. Consulte el estado antes de repetir una operación definitiva.') % response.status_code)
-                data = response.json()
-        except (requests.RequestException, ValueError):
-            raise UserError(_('No se pudo obtener una respuesta JSON válida del ERP.')) from None
-        if not isinstance(data, dict):
-            raise UserError(_('Respuesta ERP inválida.'))
-        return data
+            api_contract.validate_mapping(self._service_names(), self.payload_argument)
+        except ValueError as exc:
+            raise UserError(str(exc)) from None
+        name = self._service_names()[endpoint]
+        admin = self.env['api.administrator'].sudo().with_company(self.company_id)
+        records = admin.search([('name','=',name),('type','=','post'),
+            ('status','=','A'),('company_id','=',self.company_id.id)], limit=2)
+        if len(records) != 1:
+            raise UserError(_('Se requiere exactamente una API POST activa %s para la empresa.') % name)
+        return admin, name
+
+    def _request(self, endpoint, payload=None):
+        admin, name = self._api_record(endpoint)
+        try:
+            kwargs = api_contract.call_kwargs(admin.call_api, self.company_id.id,
+                self.payload_argument, dict(payload or {}, empresa=self.company_code))
+        except ValueError as exc:
+            raise UserError(str(exc)) from None
+        # Una única llamada. Nunca probar firmas alternativas después de un error:
+        # el ERP podría haber registrado una operación definitiva.
+        try:
+            response = admin.call_api(name, **kwargs)
+        except Exception:
+            raise UserError(_('API Administrator no confirmó la operación %s. Verifique el estado antes de repetir.') % name) from None
+        try:
+            return api_contract.unwrap(response)
+        except ValueError as exc:
+            raise UserError(str(exc)) from None
+
+    def action_validate_services(self):
+        require(self.env, ADM)
+        self.ensure_one(); self.check_access('read')
+        for endpoint in api_contract.DEFAULT_NAMES:
+            admin, name = self.sudo()._api_record(endpoint)
+            try:
+                api_contract.call_kwargs(admin.call_api, self.company_id.id, self.payload_argument, {})
+            except ValueError as exc:
+                raise UserError(str(exc)) from None
+        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'10 servicios activos y firma formal compatible; aún falta probar el envío real.','type':'success','sticky':False}}
 
     def action_test(self):
         require(self.env, ADM)

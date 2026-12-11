@@ -45,7 +45,7 @@ class PendingWizard(models.TransientModel):
             doc=validated(logic.text,r.get('documento_id'),'documento_id',120)
             if doc in seen: raise UserError(_('El ERP devolvió facturas duplicadas.'))
             seen.add(doc)
-            pending=validated(logic.quantity,r.get('cantidad_pendiente'))
+            pending=validated(logic.quantity,r.get('cantidad_pendiente'),'m2')
             if not pending: continue
             d=by_doc.get(doc)
             vals.append(fields.Command.create(dict(document_id=doc,invoice_number=validated(logic.text,r.get('numero_factura'),'numero_factura',120),customer=validated(logic.text,r.get('cliente'),'cliente'),pending=pending,
@@ -65,7 +65,7 @@ class PendingRow(models.TransientModel):
     document_id=fields.Char(readonly=True)
     invoice_number=fields.Char('Factura',readonly=True)
     customer=fields.Char('Cliente',readonly=True)
-    pending=fields.Integer('Pendiente',readonly=True)
+    pending=fields.Float('Pendiente (referencial ERP)',digits=(16,3),readonly=True)
     status=fields.Char('Situación',readonly=True)
     owner=fields.Char('Responsable',readonly=True)
 
@@ -81,13 +81,14 @@ class PickWizard(models.TransientModel):
     line_id=fields.Many2one('radis.dispatch.line',required=True,readonly=True)
     sku=fields.Char(related='line_id.sku',compute_sudo=False)
     description=fields.Char(related='line_id.description',compute_sudo=False)
-    pending=fields.Integer(related='line_id.pending',compute_sudo=False)
-    picked=fields.Integer(related='line_id.picked',compute_sudo=False)
+    pending=fields.Float(related='line_id.pending',compute_sudo=False)
+    picked=fields.Float(related='line_id.picked',compute_sudo=False)
     requires_serial=fields.Boolean(related='line_id.requires_serial',compute_sudo=False)
     serial_ids=fields.One2many(related='line_id.serial_ids',compute_sudo=False)
     location_ids=fields.Many2many(related='line_id.location_ids',compute_sudo=False)
     location_paths=fields.Text(related='line_id.location_paths',compute_sudo=False)
-    quantity=fields.Integer('Cantidad total recogida')
+    quantity=fields.Float('Cantidad total recogida',digits=(16,3))
+    unit=fields.Selection(related='line_id.unit',compute_sudo=False)
     serial=fields.Char('Serie / IMEI')
     remove_serial_id=fields.Many2one('radis.dispatch.serial',string='Serie a retirar')
     location_id=fields.Many2one('radis.warehouse.node',string='Ubicación recogida (opcional)')
@@ -107,7 +108,7 @@ class PickWizard(models.TransientModel):
     def action_save_qty(self):
         l,d=self._line()
         if l.requires_serial: raise UserError(_('Este producto requiere escaneo de series.'))
-        n=validated(logic.quantity,self.quantity)
+        n=validated(logic.quantity,self.quantity,l.unit or 'unidad')
         l.sudo().write({'picked':n}); info=d._refresh(validate=False)
         validated(logic.validate_picks,[p for p in d._picks() if p['linea_id']==l.line_key],info['productos'])
         d._event('Cantidad %s: %s' %(l.sku,n))
@@ -147,9 +148,9 @@ class BatchWizard(models.TransientModel):
     _description='Crear lote de guías'
     company_id=fields.Many2one('res.company',default=lambda s:s.env.company,readonly=True)
     dispatch_ids=fields.Many2many('radis.dispatch',string='Despachos por confirmar')
-    carrier_id=fields.Many2one('radis.dispatch.carrier',string='Transporte')
-    driver_id=fields.Many2one('radis.dispatch.driver',string='Chofer')
-    vehicle_id=fields.Many2one('radis.dispatch.vehicle',string='Vehículo')
+    tc_transport_id=fields.Many2one('tc.transport',string='Transporte')
+    tc_driver_id=fields.Many2one('tc.driver',string='Chofer')
+    tc_vehicle_id=fields.Many2one('tc.vehicle',string='Vehículo')
     locality_ids=fields.One2many('radis.dispatch.locality.row','wizard_id',readonly=True)
     locality_id=fields.Many2one('radis.dispatch.locality.row',string='Localidad de emisión',domain="[('wizard_id','=',id)]")
     last_sequence=fields.Char('Última guía ERP',readonly=True)
@@ -202,8 +203,11 @@ class BatchWizard(models.TransientModel):
     def action_queue(self):
         cfg=self._cfg(); docs=self.dispatch_ids.sorted('id')
         if not docs or len(docs)>100: raise UserError(_('Seleccione de 1 a 100 despachos.'))
-        if not self.carrier_id or not self.driver_id or not self.vehicle_id or not self.carrier_id.active or not self.driver_id.active or not self.vehicle_id.active: raise UserError(_('Transporte, chofer y vehículo deben estar activos.'))
-        for master in (self.carrier_id,self.driver_id,self.vehicle_id): master.check_access('read')
+        if self.company_id!=self.env.company: raise AccessError(_('La empresa del asistente no coincide con la activa.'))
+        for master in (self.tc_transport_id,self.tc_driver_id,self.tc_vehicle_id):
+            if not master.exists(): raise UserError(_('Seleccione transporte, chofer y vehículo existentes.'))
+            master.check_access('read')
+            if master.company_id!=self.env.company: raise AccessError(_('Maestro logístico de otra compañía.'))
         issue=datetime.now(ZoneInfo('America/Guayaquil')).date()
         if not self.start_date or not self.end_date or self.start_date<issue or self.end_date<self.start_date: raise UserError(_('Fechas de traslado inválidas.'))
         if not self.origin or not self.origin.strip() or not self.reason or not self.reason.strip(): raise UserError(_('Origen y motivo obligatorios.'))
@@ -214,13 +218,17 @@ class BatchWizard(models.TransientModel):
         # The queue freezes selections; preflight and final registration validate
         # each invoice independently, so a failed invoice does not block the lot.
         for d in docs:
+            if cfg.logistics_source == 'dispatch' and not d.local_source:
+                raise UserError(_('Preparación anterior al corte: cancele y vuelva a preparar desde el ERP.'))
+            if d.local_source:
+                d.sudo()._prepare_local_identity()
             if d.total_picked<=0: raise UserError(_('Despacho vacío.'))
-        frozen={'localidad':loc,'transportista':{'nombre':self.carrier_id.name,'identificacion':self.carrier_id.identification},
-                'chofer':{'nombre':self.driver_id.name,'identificacion':self.driver_id.identification},'vehiculo':{'placa':self.vehicle_id.name},
+        frozen={'localidad':loc,'transportista':{'nombre':self.tc_transport_id.name,'identificacion':self.tc_transport_id.ruc},
+                'chofer':{'nombre':self.tc_driver_id.name,'identificacion':self.tc_driver_id.identification},'vehiculo':{'placa':self.tc_vehicle_id.plate},
                 'direccion_origen':self.origin.strip(),'fecha_inicio':fields.Date.to_string(self.start_date),'fecha_fin':fields.Date.to_string(self.end_date),
                 'motivo':self.reason.strip(),'ruta':self.route or '','fecha_emision':fields.Date.to_string(issue)}
         batch=self.env['radis.dispatch.batch'].sudo().create({'name':self.env['ir.sequence'].sudo().next_by_code('radis.dispatch.batch'), 'company_id':self.env.company.id,
-            'control_ids':[fields.Command.set(docs.control_id.ids)],'carrier_id':self.carrier_id.id,'driver_id':self.driver_id.id,'vehicle_id':self.vehicle_id.id,
+            'control_ids':[fields.Command.set(docs.control_id.ids)],'tc_transport_id':self.tc_transport_id.id,'tc_driver_id':self.tc_driver_id.id,'tc_vehicle_id':self.tc_vehicle_id.id,
             'locality_code':loc['codigo'],'locality_name':loc['nombre'],'establishment':loc['establecimiento'],'emission_point':loc['punto_emision'],'last_sequence':loc['ultimo_secuencial'],
             'issue_date':issue,'start_date':self.start_date,'end_date':self.end_date,'origin':self.origin,'reason':self.reason,'route':self.route,'frozen':frozen,'owner_id':self.env.uid})
         for d in docs:
@@ -228,6 +236,9 @@ class BatchWizard(models.TransientModel):
                 documento_sustento={'tipo':'01','numero':d.invoice_number,'fecha':fields.Date.to_string(d.invoice_date),'clave_acceso':d.invoice_key})
             payload=dict(d._identity(),idempotencia=d.uid,despacho=d.name,usuario=d.owner_id.login,confirmado_por=self.env.user.login,
                 productos=[{k:v for k,v in l.items() if k!='requiere_serie'} for l in d._picks() if l['cantidad']],guia_remision=guide)
+            if d.local_source:
+                guide['destinatario']['codigo']=d.customer_code or ''
+                guide['destino_codigo']=d.destination_code
             d.sudo().write({'batch_id':batch.id,'state':'queued','payload':payload,'retry_at':False,'last_error':False})
             d._event('Incluido en lote '+batch.name+'; datos de transporte congelados')
         return {'type':'ir.actions.act_window','res_model':'radis.dispatch.batch','res_id':batch.id,'view_mode':'form','target':'current'}

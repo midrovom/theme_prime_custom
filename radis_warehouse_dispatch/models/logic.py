@@ -16,15 +16,19 @@ def digits(value, length, field):
     return value
 
 
-def quantity(value):
-    # Phase 1: discrete units, no fractional or negative quantities.
+UNITS = ('unidad', 'm2', 'metro', 'kg', 'caja', 'pallet')
+
+def quantity(value, unit='unidad'):
+    if unit not in UNITS:
+        raise ValueError('Unidad no reconocida')
+    # Discrete units and measured quantities; at most three decimals.
     if isinstance(value, bool):
         raise ValueError('Cantidad inválida')
     try:
         n = Decimal(str(value))
-        if not n.is_finite() or n < 0 or n != n.to_integral_value() or n > 2147483647:
-            raise ValueError('Cantidad inválida: se requieren unidades enteras no negativas')
-        return int(n)
+        if not n.is_finite() or n < 0 or (n != n.to_integral_value() if unit in ('unidad','caja','pallet') else n != n.quantize(Decimal('0.001'))) or n > 2147483647:
+            raise ValueError('Cantidad inválida: respete la unidad, precisión máxima de 3 decimales y saldo no negativo')
+        return int(n) if unit in ('unidad','caja','pallet') else float(n)
     except (InvalidOperation, TypeError, OverflowError):
         raise ValueError('Cantidad inválida') from None
 
@@ -52,18 +56,21 @@ def invoice(data, company, warehouse, document=None):
         if line_id in seen:
             raise ValueError('Identificador de línea repetido')
         seen.add(line_id)
-        sold, sent, pending = [quantity(line.get(k)) for k in ('cantidad_facturada','cantidad_despachada','cantidad_pendiente')]
-        if sent > sold or pending > sold - sent:
+        unit = line.get('unidad') or 'unidad'
+        sold, sent, pending = [quantity(line.get(k), unit) for k in ('cantidad_facturada','cantidad_despachada','cantidad_pendiente')]
+        if sent > sold or Decimal(str(pending)) > Decimal(str(sold)) - Decimal(str(sent)):
             raise ValueError('Cantidades ERP inconsistentes')
         if type(line.get('requiere_serie')) is not bool:
             raise ValueError('Falta indicador booleano requiere_serie')
-        normalized.append(dict(linea_id=line_id, sku=text(line.get('sku'), 'sku', 120),
+        if line['requiere_serie'] and unit != 'unidad':
+            raise ValueError('Producto serializado debe usar unidad')
+        normalized.append(dict(unidad=unit, unidad_informada=bool(line.get('unidad')), linea_id=line_id, sku=text(line.get('sku'), 'sku', 120),
             descripcion=text(line.get('descripcion'), 'descripcion'), cantidad_facturada=sold,
             cantidad_despachada=sent, cantidad_pendiente=pending, requiere_serie=line['requiere_serie']))
     return dict(documento_id=doc, numero_factura=text(data.get('numero_factura'),'numero_factura',120),
         fecha=text(data.get('fecha'),'fecha',10), clave_factura=digits(data['clave_factura'],49,'clave_factura') if data.get('clave_factura') else '',
         cliente=dict(nombre=text(customer.get('nombre'),'cliente.nombre'), identificacion=text(customer.get('identificacion'),'cliente.identificacion',30),
-            direccion=text(customer.get('direccion'),'cliente.direccion'), ciudad=customer.get('ciudad') or ''), productos=normalized)
+            direccion=text(customer.get('direccion'),'cliente.direccion'), ciudad=customer.get('ciudad') or '', codigo=text(customer['codigo'],'cliente.codigo',120) if customer.get('codigo') else '', destino_codigo=text(customer.get('destino_codigo') or data.get('destino_codigo'),'destino_codigo',80) if customer.get('destino_codigo') or data.get('destino_codigo') else ''), productos=normalized)
 
 
 def locality(data, company, code=None):
@@ -100,11 +107,12 @@ def validate_picks(lines, current, complete=False):
     count = 0
     used = set()
     for l in lines:
-        n = quantity(l['cantidad'])
+        unit = l.get('unidad','unidad')
+        n = quantity(l['cantidad'], unit)
         if not n:
             continue
         match = current_by_id.get(l['linea_id'])
-        if not match or match['sku'] != l['sku'] or match['requiere_serie'] != l['requiere_serie']:
+        if not match or match['sku'] != l['sku'] or match['requiere_serie'] != l['requiere_serie'] or match.get('unidad','unidad') != unit:
             raise ValueError('La línea %s cambió en el ERP' % l['linea_id'])
         if n > match['cantidad_pendiente']:
             raise ValueError('SKU %s: solicitado %s, pendiente ERP %s' % (l['sku'], n, match['cantidad_pendiente']))
@@ -121,3 +129,27 @@ def validate_picks(lines, current, complete=False):
     if complete and count == 0:
         raise ValueError('Prepare al menos una unidad')
     return count
+
+
+def confirmed_references(response, picked_keys):
+    """The ERP returns identifiers only; the guide content originates in Odoo."""
+    if not isinstance(response, dict) or response.get('estado') != 'confirmed':
+        raise ValueError('Falta confirmación definitiva ERP')
+    external = text(response.get('guia_id_externo'), 'guia_id_externo', 160)
+    rows = response.get('lineas_guia')
+    if not isinstance(rows, list):
+        raise ValueError('Falta correspondencia de líneas de guía ERP')
+    mapping = {}
+    ids = set()
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError('Referencia de línea inválida')
+        source = text(row.get('linea_id_factura'), 'linea_id_factura', 120)
+        target = text(row.get('linea_id_guia'), 'linea_id_guia', 160)
+        if source in mapping or target in ids:
+            raise ValueError('Identificadores de línea duplicados')
+        mapping[source] = target
+        ids.add(target)
+    if set(mapping) != set(picked_keys):
+        raise ValueError('Referencias ERP no corresponden a las líneas despachadas')
+    return external, mapping
