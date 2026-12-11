@@ -1,0 +1,142 @@
+from odoo import fields, models, _
+from odoo.exceptions import UserError
+from psycopg2 import IntegrityError
+from ..models.planning import amount, company_lock
+from ..models.config import SUP
+from ..models import planning_logic as pl
+from .operations import open_wizard
+
+
+class PendingPlan(models.TransientModel):
+    _inherit='radis.dispatch.pending.row'
+
+    selected=fields.Boolean('Planificar')
+
+    def action_prepare(self):
+        self.ensure_one(); self.check_access('read'); self.wizard_id.check_access('read')
+        order=self.env['radis.pick.order']._from_document(self.wizard_id.control_id,self.document_id)
+        return {'type':'ir.actions.act_window','res_model':order._name,'res_id':order.id,'view_mode':'form','target':'current'}
+
+
+class LegacyPickGuard(models.TransientModel):
+    _inherit='radis.dispatch.pick.wizard'
+
+    def _line(self):
+        self.ensure_one(); self.check_access('read'); self.line_id.check_access('read')
+        self.line_id.dispatch_id._no_direct_picking()
+        company_lock(self.env,self.line_id.dispatch_id.company_id)
+        return super()._line()
+
+    def action_scan(self):
+        self.ensure_one(); self.check_access('read'); self.line_id.check_access('read')
+        company_lock(self.env,self.line_id.dispatch_id.company_id)
+        if self.env['radis.pick.serial'].sudo().search_count([('company_id','=',self.line_id.dispatch_id.company_id.id),('serial','=',(self.serial or '').strip()),('active_hold','=',True)]):
+            raise UserError(_('Serie reservada por una tarea de picking por sectores.'))
+        return super().action_scan()
+
+
+class PickOperation(models.TransientModel):
+    _name='radis.pick.operation'
+    _description='Registrar avance, faltante o consolidación'
+    task_id=fields.Many2one('radis.pick.task',required=True,readonly=True)
+    mode=fields.Selection([('pick','Preparación'),('transfer','Reasignar pendiente'),('shortage','Faltante / reasignar'),('consolidate','Consolidación'),('correct','Corregir / devolver al sector')],required=True,readonly=True)
+    product_id=fields.Many2one(related='task_id.product_id',compute_sudo=False)
+    unit=fields.Selection(related='task_id.unit',compute_sudo=False)
+    requires_serial=fields.Boolean(related='task_id.requires_serial',compute_sudo=False)
+    remaining=fields.Float(related='task_id.remaining',compute_sudo=False)
+    picked=fields.Float(related='task_id.picked',compute_sudo=False)
+    consolidated=fields.Float(related='task_id.consolidated',compute_sudo=False)
+    location_ids=fields.Many2many(related='task_id.location_ids',compute_sudo=False)
+    location_id=fields.Many2one('radis.warehouse.node',string='Ubicación de recogida')
+    quantity=fields.Float('Cantidad de este movimiento',digits=(16,3))
+    serial=fields.Char('Serie / IMEI')
+    reason=fields.Text('Motivo')
+    retry_sectors=fields.Boolean('Reconsiderar sectores descartados (supervisor)')
+
+    def _open(self): return open_wizard(self)
+
+    def action_apply(self):
+        self.ensure_one(); self.check_access('read'); t=self.task_id
+        t._guard(supervisor=self.mode in ('transfer','consolidate','correct'))
+        o=t.order_id.sudo(); line=t.order_line_id.sudo(); d=o.current_dispatch_id
+        if self.mode in ('transfer','shortage'):
+            if not (self.reason or '').strip(): raise UserError(_('Indique el motivo del traspaso.'))
+            n=t.remaining if self.mode=='shortage' else amount(self.quantity,t.unit)
+            if not 0<n<=t.remaining: raise UserError(_('Solo puede transferir cantidad pendiente de preparación.'))
+            excluded=set(t.excluded_sector_ids.ids)
+            if t.sector_id: excluded.add(t.sector_id.id)
+            if self.retry_sectors and self.mode=='transfer': excluded=set()
+            pair=pl.choose(o._candidates(line),o._load(),excluded)
+            if pair and pair==(t.sector_id.id,t.user_id.id): raise UserError(_('Seleccione otro sector o corrija la ubicación antes de reasignar.'))
+            t.sudo().write({'assigned':round(t.assigned-n,3)})
+            if t.picked and not t.remaining and not t.completed_at:
+                t.sudo().write({'completed_at':fields.Datetime.now(),'consolidated_at':fields.Datetime.now() if t.consolidated==t.assigned else False})
+            new=o._make_task(line,n,pair,excluded)
+            t._event('shortage' if self.mode=='shortage' else 'transfer',n,reason='%s → tarea %s: %s'%(t.sector_id.full_code or 'Sin asignar',new.id,self.reason))
+            return {'type':'ir.actions.act_window_close'}
+        if self.mode=='correct':
+            if not (self.reason or '').strip(): raise UserError(_('Indique motivo y devuelva físicamente el producto al sector.'))
+            if d.state not in ('preparing','ready','confirmed'): raise UserError(_('Resuelva primero el envío al ERP.'))
+            if t.requires_serial:
+                serial=(self.serial or '').strip()
+                s=t.sudo().serial_ids.filtered(lambda x:x.serial==serial and not x.consolidated and not x.release_id)
+                if len(s)!=1: raise UserError(_('Serie no disponible para corrección: solo sin consolidar.'))
+                s.unlink(); n=1
+            else: n=amount(self.quantity,t.unit); serial=False
+            if not 0<n<=round(t.picked-t.consolidated,3): raise UserError(_('Solo se corrige cantidad preparada no consolidada.'))
+            t.sudo().write({'picked':round(t.picked-n,3),'completed_at':False,'consolidated_at':False})
+            t._event('corrected',-n,serial=serial,reason=self.reason)
+            return {'type':'ir.actions.act_window_close'}
+        if self.mode=='consolidate':
+            if not o.staging: raise UserError(_('Orden sin posición de consolidación.'))
+            if t.requires_serial:
+                serial=(self.serial or '').strip()
+                s=t.sudo().serial_ids.filtered(lambda x:x.serial==serial and not x.consolidated and not x.release_id)
+                if len(s)!=1: raise UserError(_('La serie no está pendiente de consolidación en esta tarea.'))
+                s.write({'consolidated':True}); n=1
+            else: n=amount(self.quantity,t.unit); serial=False
+            if not 0<n<=round(t.picked-t.consolidated,3): raise UserError(_('No puede consolidar más de lo preparado.'))
+            new=round(t.consolidated+n,3)
+            t.sudo().write({'consolidated':new,'consolidated_at':fields.Datetime.now() if new==t.assigned else False})
+            t._event('consolidate',n,serial=serial,reason=o.staging)
+            if t.requires_serial:
+                self.write({'serial':False}); return self._open()
+            return {'type':'ir.actions.act_window_close'}
+        if self.mode!='pick': raise UserError(_('Operación no reconocida.'))
+        if not self.location_id or self.location_id not in t.location_ids: raise UserError(_('Seleccione una ubicación válida del sector asignado.'))
+        n=1 if t.requires_serial else amount(self.quantity,t.unit)
+        if not 0<n<=t.remaining: raise UserError(_('Cantidad superior al saldo asignado o igual a cero.'))
+        o._check_live(line,n)
+        serial=False
+        if t.requires_serial:
+            serial=(self.serial or '').strip()
+            if not serial or len(serial)>160: raise UserError(_('Serie inválida.'))
+            # All local pick/legacy scan paths take the same company advisory lock.
+            if self.env['radis.dispatch.serial'].sudo().search_count([('company_id','=',t.company_id.id),('serial','=',serial),('active_hold','=',True)]): raise UserError(_('Serie reservada en otra salida.'))
+            # Original source line retains the correct product and document identity.
+            line.source_line_id._verify_serial(serial)
+            try:
+                with self.env.cr.savepoint():
+                    self.env['radis.pick.serial'].sudo().create({'task_id':t.id,'serial':serial,'actor_id':self.env.uid,'location_id':self.location_id.id})
+            except IntegrityError:
+                raise UserError(_('Serie ya preparada en otra tarea.')) from None
+        now=fields.Datetime.now(); new=round(t.picked+n,3)
+        t.sudo().write({'picked':new,'started_at':t.started_at or now,'completed_at':now if new==t.assigned else False})
+        t._event('pick',n,location=self.location_id,serial=serial)
+        if t.requires_serial:
+            self.write({'serial':False}); return self._open()
+        return {'type':'ir.actions.act_window_close'}
+
+
+class PendingBatchPlan(models.TransientModel):
+    _inherit='radis.dispatch.pending.wizard'
+
+    def action_plan_selected(self):
+        self.ensure_one(); self.check_access('read'); self.control_id._dispatch_check()
+        from ..models.config import require
+        require(self.env,SUP)
+        rows=self.row_ids.filtered('selected')
+        if not rows: raise UserError(_('Seleccione los documentos de esta página que desea planificar.'))
+        orders=self.env['radis.pick.order']
+        for row in rows: orders |= orders._from_document(self.control_id,row.document_id)
+        return {'type':'ir.actions.act_window','name':'Borradores seleccionados','res_model':'radis.pick.order','view_mode':'list,form','domain':[('id','in',orders.ids)],'target':'current'}

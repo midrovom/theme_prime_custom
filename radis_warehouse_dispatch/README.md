@@ -1,3 +1,15 @@
+# RADIS Warehouse Dispatch R1.3.1 — Planificación y picking por sectores
+
+Versión 18.0.1.3.1. Actualiza únicamente `radis_warehouse_dispatch`. No modifica Smart Warehouse R1.7, Logística Transcash ni Guías API.
+
+**Corrección R1.3.1:** solo se asigna picking a responsables explícitos de sectores con ubicación del SKU y permiso sobre la bodega de origen. No se heredan responsables de bloque/galpón. Revisar tareas abiertas antes de actualizar.
+
+**Alcance R1.3:** planificación y picking por zonas, asignación por carga, traspaso de faltantes, consolidación y salidas parciales; conserva confirmación ERP e integración directa R1.2. El contrato de facturas R1.2 sigue vigente. No se habilitan transferencias ERP en esta entrega; falta confirmar su código real, destinatario, destino, sustento y recepción. Los traspasos entre responsables no son transferencias de inventario.
+
+Consulte `OPERACION_R1_3.md` y `TEST_PLAN_R1_3.md` para instalación y pruebas. Los apartados R1.2 siguientes son antecedentes de integración; las reglas de picking de R1.3 prevalecen.
+
+---
+
 # RADIS Warehouse – Despachos R1.2 · Integración directa
 
 Odoo 18 Community. Nombre técnico: `radis_warehouse_dispatch`. Versión: `18.0.1.2.0`. Complemento de `radis_smart_warehouse`, `logistica_transcash` y `transcash_guias_api`. Los archivos de los tres módulos originales no se modifican; las extensiones ORM y vistas heredadas se cargan al instalar/actualizar exclusivamente este complemento.

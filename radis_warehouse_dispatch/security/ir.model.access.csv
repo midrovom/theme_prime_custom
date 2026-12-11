@@ -19,3 +19,10 @@ access_radis_dispatch_locality_row_supervisor,radis_dispatch_locality_row superv
 access_dispatch_tc_transport,RADIS consulta maestro transport,transcash_guias_api.model_tc_transport,group_supervisor,1,0,0,0
 access_dispatch_tc_driver,RADIS consulta maestro driver,transcash_guias_api.model_tc_driver,group_supervisor,1,0,0,0
 access_dispatch_tc_vehicle,RADIS consulta maestro vehicle,transcash_guias_api.model_tc_vehicle,group_supervisor,1,0,0,0
+access_pick_order_supervisor,Orden picking supervisor,model_radis_pick_order,group_supervisor,1,1,0,0
+access_pick_order_line_supervisor,Linea picking supervisor,model_radis_pick_order_line,group_supervisor,1,1,0,0
+access_pick_task_operator,Tarea picking operador,model_radis_pick_task,group_operator,1,0,0,0
+access_pick_event_operator,Evento picking operador,model_radis_pick_event,group_operator,1,0,0,0
+access_pick_serial_operator,Serie picking operador,model_radis_pick_serial,group_operator,1,0,0,0
+access_pick_release_supervisor,Salida picking supervisor,model_radis_pick_release,group_supervisor,1,0,0,0
+access_pick_operation_operator,Operacion picking operador,model_radis_pick_operation,group_operator,1,1,1,1

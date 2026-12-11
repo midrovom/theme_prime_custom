@@ -27,10 +27,10 @@ class PendingWizard(models.TransientModel):
     date_to=fields.Date('Hasta')
     page=fields.Integer(default=1,readonly=True)
     has_more=fields.Boolean(readonly=True)
-    row_ids=fields.One2many('radis.dispatch.pending.row','wizard_id',readonly=True)
+    row_ids=fields.One2many('radis.dispatch.pending.row','wizard_id')
 
     def _fetch(self,page):
-        self.ensure_one(); require(self.env,OP); self.check_access('read'); self.control_id._dispatch_check()
+        self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.control_id._dispatch_check()
         if self.date_from and self.date_to and self.date_from>self.date_to: raise UserError(_('Rango de fechas inválido.'))
         cfg=self.env['radis.dispatch.config']._for_company(self.control_id.company_id)
         result=cfg._request('facturas/pendientes',{'bodega':self.control_id.code,'tipo_documento':'FA','buscar':(self.search_text or '')[:120],
@@ -40,6 +40,7 @@ class PendingWizard(models.TransientModel):
         vals=[]; seen=set()
         existing=self.env['radis.dispatch'].search([('company_id','=',self.env.company.id),('control_id','=',self.control_id.id),('state','in',ACTIVE)])
         by_doc={d.document_id:d for d in existing}
+        plans={o.document_id:o for o in self.env['radis.pick.order'].search([('company_id','=',self.env.company.id),('control_id','=',self.control_id.id),('state','in',['draft','active'])])}
         for r in rows:
             if not isinstance(r,dict) or r.get('empresa')!=cfg.company_code or r.get('bodega')!=self.control_id.code or r.get('tipo_documento')!='FA': raise UserError(_('Factura fuera del alcance solicitado.'))
             doc=validated(logic.text,r.get('documento_id'),'documento_id',120)
@@ -47,9 +48,9 @@ class PendingWizard(models.TransientModel):
             seen.add(doc)
             pending=validated(logic.quantity,r.get('cantidad_pendiente'),'m2')
             if not pending: continue
-            d=by_doc.get(doc)
+            d=by_doc.get(doc); plan=plans.get(doc)
             vals.append(fields.Command.create(dict(document_id=doc,invoice_number=validated(logic.text,r.get('numero_factura'),'numero_factura',120),customer=validated(logic.text,r.get('cliente'),'cliente'),pending=pending,
-                status=dict(d._fields['state'].selection).get(d.state) if d else 'Disponible',owner=d.owner_id.display_name if d else '')))
+                status=('Sin publicar' if plan.state=='draft' else 'Planificado por sectores') if plan else dict(d._fields['state'].selection).get(d.state) if d else 'Disponible',owner=(plan.planned_by.display_name or '') if plan else d.owner_id.display_name if d else '')))
         self.write({'row_ids':[fields.Command.clear()]+vals,'page':page,'has_more':result['hay_mas']})
         return open_wizard(self)
 
