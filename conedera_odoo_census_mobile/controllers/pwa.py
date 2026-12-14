@@ -178,15 +178,26 @@ class ConederaFieldAppController(http.Controller):
         if not orders:
             return [], []
 
+        # Sólo Campo con permiso de negociación recibe los importes adicionales.
+        # Se conserva la consulta original y sus reglas de acceso.
+        Line = request.env["sale.order.line"]
+        show_negotiated = (not request.env.user.has_group(
+            "conedera_odoo_census_mobile.group_quote_retail")
+            and self._quote_can_negotiate()
+            and "negotiable_price" in Line.fields_get(["negotiable_price"]))
+        order_currencies = {}
         order_map = {}
         for order in orders:
             cp = order.get("commercial_partner_id") or order.get("partner_id")
             if isinstance(cp, (list, tuple)):
                 cp = cp[0]
             order_map[order["id"]] = cp
+            if show_negotiated:
+                order_currencies[order["id"]] = order.get("currency_id")
 
-        Line = request.env["sale.order.line"]
         line_fields = self._existing_fields(Line, ["order_id", "product_id", "product_uom_qty", "price_subtotal", "price_unit", "discount"])
+        if show_negotiated:
+            line_fields.append("negotiable_price")
         line_domain = [("order_id", "in", list(order_map))]
         if "reward_id" in Line._fields:
             line_domain.append(("reward_id", "=", False))
@@ -217,9 +228,23 @@ class ConederaFieldAppController(http.Controller):
             rec["qty"] += float(line.get("product_uom_qty") or 0.0)
             rec["subtotal"] += float(line.get("price_subtotal") or 0.0)
             rec["lines"] += 1
+            if show_negotiated:
+                currency = order_currencies.get(order_id)
+                price = line.get("negotiable_price")
+                # Cero es un valor válido; no confundirlo con False/None.
+                # No inventar precios para datos ausentes ni sumar monedas distintas.
+                if (isinstance(currency, (list, tuple)) and len(currency) > 1
+                        and isinstance(price, (int, float)) and not isinstance(price, bool)
+                        and math.isfinite(price)):
+                    amounts = rec.setdefault("negotiated_amounts", {})
+                    entry = amounts.setdefault(currency[0], {"currency": currency[1], "total": 0.0, "lines": 0})
+                    entry["total"] += price * float(line.get("product_uom_qty") or 0.0)
+                    entry["lines"] += 1
         summaries = []
         for rec in agg.values():
             rec["avg_price"] = rec["subtotal"] / rec["qty"] if rec["qty"] else 0.0
+            if show_negotiated:
+                rec["negotiated_amounts"] = list(rec.get("negotiated_amounts", {}).values())
             summaries.append(rec)
         # Las líneas se leen de más reciente a más antigua. Conservar los
         # últimos 40 productos distintos por catastro, no miles de agregados.
@@ -364,7 +389,7 @@ class ConederaFieldAppController(http.Controller):
                 "quote_update": request.env["sale.order"].check_access_rights("write", raise_exception=False),
                 "quote_negotiable_price_supported": "negotiable_price" in request.env["sale.order.line"]._fields,
                 "quote_can_negotiate": self._quote_can_negotiate(),
-                "pwa_server_version": "18.0.1.5.34",
+                "pwa_server_version": "18.0.1.5.37",
                 "quote_retail_visible_warehouse_ids": (self._retail_visible_warehouse_ids() if retail_role else []),
                 "census_role": census_role,
                 "quote_retail_role": retail_role,
@@ -421,7 +446,7 @@ class ConederaFieldAppController(http.Controller):
 
     def _quote_payment_option(self, id_value):
         if not id_value:
-            return False
+            raise ValidationError("Seleccione una forma de pago antes de guardar la proforma.")
         try:
             opt_id = int(id_value)
         except (TypeError, ValueError):
@@ -1031,6 +1056,11 @@ class ConederaFieldAppController(http.Controller):
             "client_order_ref": order.client_order_ref or "",
             "currency": order.currency_id.symbol or order.currency_id.name,
             "radis": self._quote_radis_status(order),
+            "show_negotiated_totals": (not request.env.user.has_group(
+                "conedera_odoo_census_mobile.group_quote_retail")
+                and not order.catastro_pwa_retail_origin
+                and self._quote_can_negotiate(retail=self._quote_is_retail(order.partner_id.commercial_partner_id.id))
+                and "negotiable_price" in request.env["sale.order.line"].fields_get(["negotiable_price"])),
             "amount_untaxed": order.amount_untaxed,
             "amount_tax": order.amount_tax,
             "amount_total": order.amount_total,
@@ -1227,6 +1257,8 @@ class ConederaFieldAppController(http.Controller):
         if not regular:
             raise ValidationError('La proforma original no contiene productos para duplicar.')
         original_options = source.catastro_payment_option_id
+        if not original_options:
+            raise ValidationError("La proforma original no tiene forma de pago. Edite el borrador y seleccione una forma de pago, o cree una nueva cotización.")
         if original_options and original_options.company_id != request.env.company:
             raise ValidationError('La condición de pago no pertenece a esta empresa.')
         if original_options and not original_options.active:
@@ -1572,6 +1604,7 @@ class ConederaFieldAppController(http.Controller):
     def _sync_quote(self, payload):
         partner = self._quote_partner(payload.get("partner_id"))
         Sale = self._quote_access("create")
+        option = self._quote_payment_option(payload.get("payment_option_id"))
         Product = request.env["product.product"]
         if not Product.check_access_rights("read", raise_exception=False):
             raise AccessError("Sin permisos para consultar productos.")
@@ -1693,7 +1726,6 @@ class ConederaFieldAppController(http.Controller):
             if negotiated is not None:
                 line_vals["negotiable_price"] = negotiated
             order_lines.append((0, 0, line_vals))
-        option = self._quote_payment_option(payload.get("payment_option_id"))
         # El recargo por línea no requiere una línea de servicio ni instalar
         # el puente antiguo: la PWA calcula Loyalty antes del recargo y,
         # cuando se actualizan promociones, restaura y recalcula los precios.
@@ -1786,6 +1818,7 @@ class ConederaFieldAppController(http.Controller):
         Todo ocurre en la transacción RPC: ante un error, Odoo revierte cambios.
         """
         order = self._quote_get_writable(quote_id)
+        option = self._quote_payment_option(payment_option_id)
         if not base_write_date or str(order.write_date or "") != str(base_write_date):
             raise ValidationError("La cotización cambió en Odoo desde que la abrió. "
                                   "Vuelva a cargarla para evitar sobrescribir otros cambios.")
@@ -1851,7 +1884,6 @@ class ConederaFieldAppController(http.Controller):
             if float_compare(qty, stock_map[product.id], precision_rounding=rounding) > 0:
                 raise ValidationError("Stock insuficiente para %s en %s. Solicitado %s, a mano %s."
                                       % (product.display_name, warehouse.display_name, qty, stock_map[product.id]))
-        option = self._quote_payment_option(payment_option_id)
         # Primero quitar el recargo antiguo para no duplicarlo en líneas que
         # cambian de cantidad, y después dejar actuar a las reglas nativas.
         order.catastro_restore_base_prices()

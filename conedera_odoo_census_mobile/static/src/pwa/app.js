@@ -1,4 +1,4 @@
-const APP_VERSION = "18.0.1.5.34";
+const APP_VERSION = "18.0.1.5.37";
 const DB_NAME = "conedera-field-app";
 const STORE_META = "meta";
 const STORE_PARTNERS = "partners";
@@ -13,6 +13,32 @@ const STORE_QUOTE_DETAILS = "quote_details";
 const $app = document.querySelector("#app");
 let db;
 let installPrompt = null;
+
+// Compatibilidad con navegadores que no implementan overscroll-behavior-y.
+// Solo interceptar el gesto que nace en el límite superior; no interferir con
+// listas, diálogos, campos editables, desplazamiento horizontal o multitouch.
+if (!window.CSS?.supports?.('overscroll-behavior-y', 'none')) {
+  let pullStart = null;
+  document.addEventListener('touchstart', event => {
+    pullStart = null;
+    if(event.touches.length!==1 || (document.scrollingElement?.scrollTop||0)>0 || window.scrollY>0)return;
+    const target=event.target instanceof Element?event.target:null;
+    if(!target || target.closest('input,textarea,select,[contenteditable],dialog'))return;
+    for(let el=target;el && el!==document.body && el!==document.documentElement;el=el.parentElement){
+      if(/auto|scroll/.test(getComputedStyle(el).overflowY) && el.scrollHeight>el.clientHeight+1)return;
+    }
+    const t=event.touches[0];pullStart={x:t.clientX,y:t.clientY,id:t.identifier};
+  },{passive:true});
+  document.addEventListener('touchmove', event => {
+    if(!pullStart || event.touches.length!==1){pullStart=null;return;}
+    const t=event.touches[0];
+    if(t.identifier!==pullStart.id){pullStart=null;return;}
+    const dx=t.clientX-pullStart.x,dy=t.clientY-pullStart.y;
+    if(dy<0 || Math.abs(dx)>Math.abs(dy)){pullStart=null;return;}
+    if(dy>0 && event.cancelable && (document.scrollingElement?.scrollTop||0)<=0 && window.scrollY<=0)event.preventDefault();
+  },{passive:false});
+  for(const type of ['touchend','touchcancel'])document.addEventListener(type,()=>{pullStart=null;},{passive:true});
+}
 const state = {
   page: "home",
   selectedPartnerId: null,
@@ -625,6 +651,17 @@ function hoursSummary(p) {
   if (!p.opening_hours?.length) return `<div class="small">Aún no se ha registrado un horario.</div>`;
   return `<div class="hours-summary">${p.opening_hours.map(h=>`<div><strong>${esc(DAYS[Number(h.day)]||"Día")}</strong><span>${esc(formatTimeFloat(h.from))}–${esc(formatTimeFloat(h.to))}</span></div>`).join("")}</div>`;
 }
+function showNegotiatedTotals() {
+  const cap=state.meta?.capabilities;
+  return !!cap?.quote_can_negotiate && !cap?.quote_retail_role;
+}
+function historicalNegotiatedMarkup(product) {
+  if(!showNegotiatedTotals() || !state.meta?.capabilities?.quote_negotiable_price_supported) return '';
+  const amounts=product.negotiated_amounts;
+  if(!Array.isArray(amounts)||!amounts.length) return '<div class="small">Total negociado: no disponible</div>';
+  const partial=amounts.reduce((n,a)=>n+Number(a.lines||0),0)!==Number(product.lines);
+  return amounts.map(a=>`<div class="small">Total negociado${partial?' parcial':''} (sin impuestos): <b>${esc(a.currency)} ${money(a.total)}</b></div>`).join('');
+}
 function renderDetail() {
   const p = selectedPartner();
   if (!p) { state.page="home"; return renderHome(); }
@@ -643,7 +680,7 @@ function renderDetail() {
     <div class="section-title">Operación comercial</div><div class="action-grid"><button class="btn btn-primary" data-action="visit-partner" data-id="${p.id}" ${locked?"":"disabled"}>＋ Nueva visita</button></div>
     <div class="section-title">Bitácora reciente</div><section class="card">${timeline(p.id)}</section></div>
     <div class="detail-secondary"><div class="section-title">Contacto</div><section class="card"><div class="card-sub">${esc(p.phone||p.mobile||"Sin teléfono")}<br>${esc(p.email||"Sin email")}<br>${esc(partnerAddress(p)||"Sin dirección")}</div><div class="section-title">Horario de atención</div>${hoursSummary(p)}</section>
-    <div class="section-title">Productos proformados</div><section class="card">${prod.length?prod.map(x=>`<div class="product-row"><div><strong>${esc(x.product_name)}</strong><br><span>${x.lines} líneas · promedio ${money(x.avg_price)}</span></div><div style="text-align:right"><strong>${money(x.qty)}</strong><br><span>${money(x.subtotal)}</span></div></div>`).join(""):`<div class="empty">Sin productos almacenados todavía.</div>`}</section></div></div>`;
+    <div class="section-title">Productos proformados</div><section class="card">${prod.length?prod.map(x=>`<div class="product-row"><div><strong>${esc(x.product_name)}</strong><br><span>${x.lines} líneas · promedio ${money(x.avg_price)}</span>${historicalNegotiatedMarkup(x)}</div><div style="text-align:right"><strong>${money(x.qty)}</strong><br><span>${money(x.subtotal)}</span></div></div>`).join(""):`<div class="empty">Sin productos almacenados todavía.</div>`}</section></div></div>`;
   $app.innerHTML = shell(partnerLabel(p), body, {nav:"home"});
 }
 
@@ -732,7 +769,7 @@ function quoteCartDockMarkup() {
     :totals.ready?`Subtotal sin impuestos: ${esc(totals.currency)} ${money(amount)}`:'Total por calcular';
   return `<div class="quote-cart-dock" role="region" aria-label="Cotización actual">
     <div class="quote-cart-dock-summary"><strong>🛒 ${state.quoteLines.length} producto(s)</strong>
-    <span>${informative}</span></div>
+    <span>${informative}</span>${showNegotiatedTotals()&&canNegotiateQuote()&&totals.ready?`<span>Total negociado sin impuestos: ${esc(totals.currency)} ${money(totals.negotiated)}</span>`:''}</div>
     <button type="button" class="btn btn-primary" data-action="quote-go-cart">Revisar y guardar →</button>
   </div>`;
 }
@@ -857,6 +894,19 @@ function quoteLineSurchargeMarkup(line){
   // El detalle financiero se conserva en sale.order.line, nunca se publica en la interfaz de tienda.
   return '';
 }
+function negotiatedLineAmount(line) {
+  const qty=Number(line.qty);
+  const explicit=line.negotiable_price!==null && line.negotiable_price!==undefined && String(line.negotiable_price).trim()!=='';
+  const raw=explicit?line.negotiable_price:line.price;
+  if(raw===null||raw===undefined||String(raw).trim()===''||typeof raw==='boolean')return null;
+  const price=Number(raw);
+  const amount=qty*price;
+  return Number.isFinite(qty)&&qty>0&&Number.isFinite(price)&&price>=0&&Number.isFinite(amount)?amount:null;
+}
+function negotiatedLineLabel(line) {
+  const amount=negotiatedLineAmount(line);
+  return amount===null?'Por calcular':`${esc(line.currency||'')} ${money(amount)}`;
+}
 function quoteLinesMarkup() {
   return state.quoteLines.length?state.quoteLines.map(line=>`<div class="quote-line" data-quote-line="${line.id}">
     <button class="quote-thumb" type="button" data-action="quote-image" data-id="${line.id}" title="Ampliar foto" ${line.has_image?'':'disabled'}>${quoteImage(line)}</button>
@@ -871,6 +921,7 @@ function quoteLinesMarkup() {
         `<label class="quote-promo-grant">Descuento ofrecido (máx. ${money((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}%)<input type="number" inputmode="decimal" min="0" max="${Number((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" step="0.1" value="${esc(line.promo_offered_percent??(state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" data-quote-promo-percent="${line.id}" /></label>`:''}</div>
     <div class="quote-line-controls"><label>Cantidad<input type="number" inputmode="decimal" min="0.001" max="100000" step="any" value="${esc(line.qty)}" data-quote-qty="${line.id}" required/></label>
     ${canNegotiateQuote()?`<label>Precio negociado (negotiable_price) · ${esc(line.currency||'moneda de lista')}<input type="number" data-quote-negotiable="${line.id}" inputmode="decimal" min="0" max="1000000000" step="any" placeholder="Sin negociar" value="${esc(line.negotiable_price??'')}" /></label>`:''}
+    ${showNegotiatedTotals()&&canNegotiateQuote()?`<div class="small" data-negotiated-line-total="${Number(line.id)}">Total negociado sin impuestos: <b>${negotiatedLineLabel(line)}</b></div>`:''}
     <button type="button" class="icon-btn quote-remove" title="Quitar producto" aria-label="Quitar ${esc(line.name)}" data-action="quote-remove-product" data-id="${line.id}">×</button></div></div>`).join(''):
     `<div class="empty"><b>Sin productos</b>Busque y seleccione varios productos para esta cotización.</div>`;
 }
@@ -921,11 +972,17 @@ function quoteTotalsMarkup(){
   </div>`;
   return `<div class="quote-totals-grid">
     <div class="quote-total-card"><span>Total a precio de lista</span><strong>${fmt(t.list)}</strong></div>
-    <div class="quote-total-card"><span>Total negociado</span><strong>${fmt(t.negotiated)}</strong></div>
+    <div class="quote-total-card"><span>Total negociado (sin impuestos)</span><strong>${fmt(t.negotiated)}</strong></div>
     <div class="quote-total-card negotiated"><span>${payment?`Subtotal sin impuestos · ${esc(payment.name)}`:'Subtotal sin impuestos'}</span><strong>${fmt(total)}</strong></div>
   </div>`;
 }
 function updateQuoteTotals(){
+  if(showNegotiatedTotals()&&canNegotiateQuote()) {
+    for(const line of state.quoteLines){
+      const total=document.querySelector(`[data-negotiated-line-total="${Number(line.id)}"] b`);
+      if(total) total.innerHTML=negotiatedLineLabel(line);
+    }
+  }
   const el=document.querySelector('#quote-totals');
   if(el)el.innerHTML=quoteTotalsMarkup();
   const dock=document.querySelector("#quote-cart-dock");
@@ -1054,7 +1111,7 @@ function renderQuote() {
     <section class="shop-customer-context"><div><span class="eyebrow">Cliente · ${state.quoteRetail?'Tienda':'Catastro'}</span><strong>${esc(partnerLabel(partner))}</strong><small>${esc(partner.vat||'Sin RUC/cédula')} · ${esc(state.meta?.user?.company_name||'')}</small></div><button type="button" class="btn btn-outline" data-action="back-to-partner">Volver</button></section>
     ${!state.quoteRetail?`<details class="shop-optional-context"><summary>Vincular una visita comercial (opcional)</summary><div class="field"><label>Visita</label><select name="visit_id" ${state.editingQuoteId?'disabled':''}><option value="">Sin visita asociada</option>${linkedVisits.map(v=>`<option value="${v.id}" ${Number(state.quoteVisitId)===v.id?'selected':''}>${esc(v.name||'Visita #'+v.id)} · ${esc(dateText(v.visit_datetime||v.visit_date||v.create_date))}</option>`).join('')}</select></div></details>`:''}
     <section class="form-card shop-options"><h2>2. Condiciones de la cotización</h2>
-      <div class="shop-options-grid"><div class="field"><label>Forma de pago</label><select id="quote-payment-option"><option value="">Seleccione una forma de pago</option>${(cap.quote_payment_options||[]).map(opt=>`<option value="${opt.id}" ${Number(state.quotePaymentOptionId)===Number(opt.id)?'selected':''}>${esc(opt.name)}</option>`).join('')}</select></div>
+      <div class="shop-options-grid"><div class="field"><label for="quote-payment-option">Forma de pago (obligatoria)</label><select id="quote-payment-option" required><option value="">Seleccione una forma de pago</option>${(cap.quote_payment_options||[]).map(opt=>`<option value="${opt.id}" ${Number(state.quotePaymentOptionId)===Number(opt.id)?'selected':''}>${esc(opt.name)}</option>`).join('')}</select></div>
       <div class="field"><label>Bodega · stock por producto</label><select id="quote-warehouse" required><option value="">Seleccione una bodega</option>${(cap.quote_warehouses||[]).map(w=>`<option value="${w.id}" ${Number(state.quoteWarehouseId)===w.id?'selected':''}>${esc(w.name)}</option>`).join('')}</select></div>
       ${canNegotiateQuote()?`<div class="field"><label>Lista de precios Odoo</label><select id="quote-pricelist" ${state.editingQuoteId?'disabled':''}><option value="">Lista asignada al cliente</option>${(cap.quote_pricelists||[]).map(pl=>`<option value="${pl.id}" ${Number(state.quotePricelistId)===pl.id?'selected':''}>${esc(pl.name)}</option>`).join('')}</select></div>`:''}</div>
       ${(cap.quote_payment_options||[]).length?'':'<div class="status-banner warn">No hay formas de pago configuradas para esta empresa. Un administrador debe crearlas en Catastro → Configuración → Condiciones de pago PWA.</div>'}
@@ -1105,12 +1162,29 @@ function quoteRadisMarkup(q) {
       : '<p class="small">Solo se envían cotizaciones guardadas, en borrador y con bodega. Esta operación requiere conexión y confirmación del servidor.</p>';
   return `<section class="quote-radis card"><div class="row space"><strong>Radis</strong>${status}</div>${advice}${button}</section>`;
 }
+function savedNegotiatedAmount(line) {
+  if(!line.editable || line.surcharge || line.loyalty_reward || typeof line.negotiable_price!=='number')return null;
+  const amount=Number(line.qty)*line.negotiable_price;
+  return Number.isFinite(amount)?amount:null;
+}
+function savedNegotiatedLineMarkup(q,line) {
+  if(!showNegotiatedTotals() || q.show_negotiated_totals!==true) return '';
+  const amount=savedNegotiatedAmount(line);
+  return amount===null?'':`<div class="small">Total negociado sin impuestos: <b>${esc(q.currency)} ${money(amount)}</b></div>`;
+}
+function savedNegotiatedTotalMarkup(q) {
+  if(!showNegotiatedTotals() || q.show_negotiated_totals!==true) return '';
+  const eligible=q.lines.filter(l=>l.editable&&!l.surcharge&&!l.loyalty_reward);
+  const amounts=eligible.map(savedNegotiatedAmount).filter(a=>a!==null);
+  if(!amounts.length)return '';
+  return `<div><span>Total negociado${amounts.length!==eligible.length?' parcial':''} (sin impuestos)</span><strong>${esc(q.currency)} ${money(amounts.reduce((a,b)=>a+b,0))}</strong></div>`;
+}
 function renderQuoteDetail() {
   const q=state.quoteDetail;
   if (!q) {state.page="quote";return renderQuote();}
   const body=`<div class="quote-layout"><section class="form-card"><div class="row space"><div><div class="eyebrow">Cotización</div><h2>${esc(q.name)}</h2><div class="card-sub">${esc(q.partner_name)} · ${esc(q.company_name)} · ${esc(dateText(q.date_order))}</div></div><span class="chip">${esc(q.state)}</span></div>
-    <div class="section-title">Detalle de productos</div>${q.lines.map(l=>`<div class="quote-detail-line"><div><strong>${l.promo_reward_id?'🎁 ':''}${esc(l.product_name||l.name)}</strong>${l.promo_reward_id?`<div class="shop-promo-gift">Descuento de promoción: ${esc(l.promo_name||'Loyalty')}</div>`:''}<div class="small">${esc(l.qty)} ${esc(l.uom)} × ${esc(q.currency)} ${money(l.price_unit)}${l.discount?` · descuento ${esc(l.discount)}%`:""}${l.negotiable_price!==null&&l.negotiable_price!==undefined?` · negociable: ${esc(q.currency)} ${money(l.negotiable_price)}`:''}</div></div><strong>${esc(q.currency)} ${money(l.subtotal)}</strong></div>`).join("")}
-    <div class="quote-total"><div><span>Subtotal</span><strong>${esc(q.currency)} ${money(q.amount_untaxed)}</strong></div><div><span>Impuestos</span><strong>${esc(q.currency)} ${money(q.amount_tax)}</strong></div><div class="grand"><span>Total</span><strong>${esc(q.currency)} ${money(q.amount_total)}</strong></div></div>
+    <div class="section-title">Detalle de productos</div>${q.lines.map(l=>`<div class="quote-detail-line"><div><strong>${l.promo_reward_id?'🎁 ':''}${esc(l.product_name||l.name)}</strong>${l.promo_reward_id?`<div class="shop-promo-gift">Descuento de promoción: ${esc(l.promo_name||'Loyalty')}</div>`:''}<div class="small">${esc(l.qty)} ${esc(l.uom)} × ${esc(q.currency)} ${money(l.price_unit)}${l.discount?` · descuento ${esc(l.discount)}%`:""}${l.negotiable_price!==null&&l.negotiable_price!==undefined?` · negociable: ${esc(q.currency)} ${money(l.negotiable_price)}`:''}</div>${savedNegotiatedLineMarkup(q,l)}</div><strong>${esc(q.currency)} ${money(l.subtotal)}</strong></div>`).join("")}
+    <div class="quote-total">${savedNegotiatedTotalMarkup(q)}<div><span>Subtotal</span><strong>${esc(q.currency)} ${money(q.amount_untaxed)}</strong></div><div><span>Impuestos</span><strong>${esc(q.currency)} ${money(q.amount_tax)}</strong></div><div class="grand"><span>Total</span><strong>${esc(q.currency)} ${money(q.amount_total)}</strong></div></div>
     <div class="status-banner">Condición de pago: ${esc(q.payment_option||'Estándar')} . Promociones incluidas en el total cuando correspondan.</div>
     ${q.state==='draft'&&q.loyalty_enabled&&!state.meta?.capabilities?.quote_product_promotions_supported?`<div class="loyalty-tools"><h3>Promociones y recompensas Loyalty</h3><div class="field"><label>Código promocional</label><input id="quote-detail-coupon" placeholder="Cupón o código descuento"/></div><div class="row"><button type="button" class="btn btn-outline" data-action="quote-apply-code">Aplicar código</button><button type="button" class="btn btn-outline" data-action="quote-update-rewards">Consultar recompensas</button></div>${(q.loyalty_rewards||[]).length?`<div class="quote-rewards">${q.loyalty_rewards.map(r=>`<div class="quote-reward"><strong>${esc(r.name)}</strong>${r.multi_product?`<select data-loyalty-product="${r.id}">${(r.products||[]).map(pr=>`<option value="${pr.id}">${esc(pr.name)}</option>`).join('')}</select>`:''}<button type="button" class="btn btn-secondary" data-action="quote-apply-reward" data-id="${r.id}">Aplicar recompensa</button></div>`).join('')}</div>`:'<p class="small">No hay recompensas reclamables en este momento; los descuentos automáticos se reflejan en el detalle del pedido.</p>'}</div>`:''}
     ${quoteRadisMarkup(q)}
@@ -1219,6 +1293,10 @@ async function submitQuote(form) {
   }
   const p=quotePartner();
   if (!p||(!state.quoteRetail&&!truthy(p.census_locked))) {alert("Seleccione un catastro finalizado o el consumidor final autorizado.");return;}
+  if (!selectedQuotePaymentOption()){
+    alert("Seleccione una forma de pago válida antes de guardar la proforma.");
+    form.querySelector("#quote-payment-option")?.focus();return;
+  }
   if (!state.quoteLines.length){alert("Agregue al menos un producto.");return;}
   if (!state.quoteWarehouseId){alert("Seleccione una bodega antes de guardar la cotización.");return;}
   const lines=state.quoteLines.map(x=>({product_id:Number(x.id),qty:Number(x.qty),
@@ -1370,10 +1448,23 @@ function pendingQuoteWarehousePicker(op){
     <button type="button" class="btn btn-outline" data-action="fix-quote-warehouse" data-id="${esc(op.uuid)}">Guardar bodega</button>
     <div class="small">Al sincronizar, Odoo validará los productos y cantidades usando esta bodega. Puede rechazar la operación si el stock cambió.</div></div>`;
 }
+// Permitir corregir operaciones antiguas sin recrear la cotización ni su UUID.
+function pendingQuotePaymentPicker(op){
+  if(op.type!=='quote'||['synced','warning','conflict'].includes(op.state))return '';
+  if((op.user_id && Number(op.user_id)!==Number(state.meta?.user?.id))||
+     (op.company_id && Number(op.company_id)!==Number(state.meta?.user?.company_id)))return '';
+  const options=state.meta?.capabilities?.quote_payment_options||[];
+  if(options.some(o=>Number(o.id)===Number(op.payload?.payment_option_id)))return '';
+  if(!options.length)return '<div class="small">No hay formas de pago disponibles. Consulte al administrador y actualice los datos.</div>';
+  return `<div class="quote-pending-warehouse"><label>Forma de pago obligatoria
+    <select data-pending-quote-payment="${esc(op.uuid)}"><option value="">Seleccione…</option>${options.map(o=>`<option value="${o.id}">${esc(o.name)}</option>`).join('')}</select></label>
+    <button type="button" class="btn btn-outline" data-action="fix-quote-payment" data-id="${esc(op.uuid)}" ${state.syncing?'disabled':''}>Guardar forma de pago</button>
+    <div class="small">Se conservan los productos y cantidades. Odoo validará la forma de pago y recalculará los totales al sincronizar.</div></div>`;
+}
 function renderPending() {
   const pending = [...pendingVisible()].sort((a,b)=>String(b.created_at).localeCompare(String(a.created_at)));
   const body = `<div class="row" style="margin-bottom:12px"><button class="btn btn-primary" style="width:100%" data-action="sync">⇅ Sincronizar ahora</button></div>
-    <div class="cards">${pending.map(op=>`<section class="card pending-item"><div><div class="card-title">${esc(operationLabel(op))}</div><div class="card-sub">${esc(op.label||"")}</div><div class="chips"><span class="chip ${op.state==="error"?"danger":op.state==="conflict"?"warn":op.state==="synced"?"ok":""}">${esc(op.state||"pendiente")}</span></div>${op.message?`<div class="small ${op.state==="error"?"danger-text":""}" style="margin-top:8px">${esc(op.message)}</div>`:""}${op.result_model==="res.partner" && op.result_id && ["synced","warning"].includes(op.state)?`<button class="btn btn-outline" style="margin-top:10px" data-action="open-result" data-id="${op.result_id}">Ver catastro</button>`:""}${op.result_model==="sale.order" && op.result_id && op.state==="synced"?`<button class="btn btn-outline" style="margin-top:10px" data-action="open-quote-result" data-id="${op.result_id}">Ver cotización</button>`:""}${pendingQuoteWarehousePicker(op)}<div class="pending-meta">${esc(dateText(op.created_at))}</div></div><div><button class="icon-btn" data-delete-pending="${op.uuid}" title="Eliminar del dispositivo">×</button></div></section>`).join("") || `<div class="empty"><b>Todo sincronizado</b>No hay información pendiente en este dispositivo.</div>`}</div>`;
+    <div class="cards">${pending.map(op=>`<section class="card pending-item"><div><div class="card-title">${esc(operationLabel(op))}</div><div class="card-sub">${esc(op.label||"")}</div><div class="chips"><span class="chip ${op.state==="error"?"danger":op.state==="conflict"?"warn":op.state==="synced"?"ok":""}">${esc(op.state||"pendiente")}</span></div>${op.message?`<div class="small ${op.state==="error"?"danger-text":""}" style="margin-top:8px">${esc(op.message)}</div>`:""}${op.result_model==="res.partner" && op.result_id && ["synced","warning"].includes(op.state)?`<button class="btn btn-outline" style="margin-top:10px" data-action="open-result" data-id="${op.result_id}">Ver catastro</button>`:""}${op.result_model==="sale.order" && op.result_id && op.state==="synced"?`<button class="btn btn-outline" style="margin-top:10px" data-action="open-quote-result" data-id="${op.result_id}">Ver cotización</button>`:""}${pendingQuoteWarehousePicker(op)}${pendingQuotePaymentPicker(op)}<div class="pending-meta">${esc(dateText(op.created_at))}</div></div><div><button class="icon-btn" data-delete-pending="${op.uuid}" title="Eliminar del dispositivo">×</button></div></section>`).join("") || `<div class="empty"><b>Todo sincronizado</b>No hay información pendiente en este dispositivo.</div>`}</div>`;
   $app.innerHTML = shell("Pendientes", body, { nav:"pending" });
 }
 
@@ -1984,6 +2075,22 @@ $app.addEventListener("click", async (event) => {
   if (action === "new-catastro") { if(isRetailMode())return; state.page="new"; render(); return; }
   if (action === "edit-partner") {if(!truthy(selectedPartner()?.census_can_edit_master)){alert("El catastro está protegido; solicite habilitación.");return;} state.page="edit"; render(); return; }
   if (action === "cancel-edit") { state.page="detail"; render(); return; }
+  if (action === "fix-quote-payment") {
+    if(state.syncing || state.sessionBlocked || !db || !state.localReady){alert('Espere a que termine la sincronización o compruebe su sesión.');return;}
+    const uuid=event.target.closest('[data-id]')?.dataset.id;
+    const op=state.pending.find(x=>x.uuid===uuid && x.type==='quote' && !['synced','warning','conflict'].includes(x.state));
+    const id=Number(event.target.closest('.quote-pending-warehouse')?.querySelector('select')?.value||0);
+    const option=(state.meta?.capabilities?.quote_payment_options||[]).find(o=>Number(o.id)===id);
+    if(!op||!option){alert('Seleccione una forma de pago válida.');return;}
+    if((op.user_id && Number(op.user_id)!==Number(state.meta?.user?.id))||
+       (op.company_id && Number(op.company_id)!==Number(state.meta?.user?.company_id))){alert('Esta operación pertenece a otra sesión.');return;}
+    if(!confirm(`¿Asignar ${option.name} a esta proforma pendiente? Odoo recalculará los totales al sincronizar.`))return;
+    try {
+      await idbPut(STORE_PENDING,{...op,payload:{...op.payload,payment_option_id:id},state:'pending',message:'Forma de pago seleccionada; pendiente de validar en Odoo.'});
+      await hydrateLocalState();render();
+    } catch(e){alert(e.message||String(e));}
+    return;
+  }
   if (action === "fix-quote-warehouse") {
     const uuid=event.target.closest('[data-id]')?.dataset.id;
     const op=state.pending.find(x=>x.uuid===uuid && x.type==='quote' && !['synced','warning'].includes(x.state));
