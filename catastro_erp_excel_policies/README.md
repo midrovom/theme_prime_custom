@@ -16,7 +16,7 @@ Este módulo **no reemplaza ni modifica** los addons base de Odoo, Catastro, Loy
 2. Abrir **Políticas comerciales ERP > Importar Excel SKU**. También existe la opción en las vistas nativas de Loyalty, sus reglas/recompensas y Listas de precios.
 3. Elegir operación, compañía, programa/lista de destino, modo de actualización.
 4. Subir uno de los Excel modelo en la carpeta `static/templates` (los de ejemplo contienen SKU ficticios; sustitúyalos antes de importar).
-5. Pulsar **1. Validar Excel**. Se detiene sin modificar datos si falta algún SKU, hay duplicados o un valor inválido.
+5. Pulsar **1. Validar Excel**. En reglas, recompensas y listas de precios se detiene si falta un SKU o un valor es inválido. En políticas completas se omiten filas inválidas según la versión 18.0.1.0.4. Las duplicidades y errores estructurales se bloquean.
 6. Solo cuando la vista previa sea correcta, pulsar **2. Aplicar importación**.
 
 ## Columnas de Excel
@@ -83,7 +83,7 @@ siendo necesaria; si falta un campo compatible, la validación detendrá la impo
 1. Abra **Políticas comerciales ERP > Grupos de políticas comerciales**.
 2. Cree un grupo por conjunto de bodegas: nombre, compañía, código ERP estable y bodegas. Ejemplo `PROMO-SUR` y `PROMO-NORTE`. El mismo SKU puede tener porcentajes distintos en grupos con bodegas no coincidentes.
 3. Pulse **Importar Excel** en el grupo, o elija el grupo en el asistente general. Las bodegas se cargan automáticamente y no se editan desde el asistente. El archivo mantiene las columnas `SKU,descuento_pct`.
-4. Seleccione una operación: **Reemplazar** retira SKU ausentes del archivo; **Actualizar** modifica solo los SKU del archivo y añade nuevos; **Añadir** incorpora únicamente SKU nuevos, sin modificar descuentos existentes. Actualizar es el valor predeterminado. Los SKU que cambian de porcentaje pasan al nuevo programa dentro del mismo grupo, sin duplicarse.
+4. Seleccione una operación: **Reemplazar** retira SKU ausentes del archivo; **Actualizar** modifica solo los SKU del archivo y añade nuevos; **Añadir** incorpora únicamente SKU nuevos, sin modificar descuentos existentes. Desde 18.0.1.0.4, Reemplazar es el valor predeterminado. Los SKU que cambian de porcentaje pasan al nuevo programa dentro del mismo grupo, sin duplicarse.
 5. Valide el Excel. La vista previa informa altas, cambios, retiros y SKU sin cambios, muestra hasta 30 comparaciones y exige revalidar si cambia el estado de los programas del grupo. Aplique solo si el resultado es correcto.
 6. Consulte el historial en el grupo: fecha, usuario, archivo, operación, bodegas y resumen. Duplicar configuración abre una ficha nueva con las mismas bodegas, sin copiar descuentos; asigne un código nuevo y ajuste las bodegas antes de guardar.
 
@@ -96,3 +96,11 @@ siendo necesaria; si falta un campo compatible, la validación detendrá la impo
 - Sigue siendo imprescindible verificar el complemento externo de Loyalty por bodega: se reutilizan sus campos detectados, y se exige que la asignación guardada coincida con la del grupo. Sin campos compatibles se bloquea la importación de grupo. No se altera el motor de descuentos ni se garantiza que otros complementos interpreten los campos de la misma manera.
 - Pruebe en Odoo 18 de pruebas: Sur SKU X al 10 %, Norte SKU X al 15 %, actualizar Sur a 20 %, añadir nuevo SKU, reemplazar con SKU retirado, conflicto en una bodega compartida, empresa diferente, validación de Excel, precios y reglas/recompensas antiguas. Verifique cotización/PWA/Radis para cada bodega. Respalde antes de actualizar producción.
 - Pruebas autónomas de planificación: `python checks/test_policy_plan.py`. Estas no prueban el ORM, instalación XML, ni el motor de Loyalty de Odoo.
+
+## 18.0.1.0.4: archivo crudo ERP y reemplazo completo
+
+- Solo para **Política completa** (grupo y código manual): omite SKU vacíos, inexistentes, inactivos o no vendibles, y descuentos vacíos, no numéricos, cero, negativos, superiores a 100 o que redondean a cero con seis decimales. Las columnas ajenas a SKU y descuento no se interpretan. Mantiene las cabeceras requeridas, formato XLSX y escala 15 = 15 %.
+- Reemplazar es el valor predeterminado de política completa. Los SKU sin una fila válida pierden el descuento de esa política, incluso si aparecen en una fila inválida. Otras políticas y bodegas no se modifican. Los modos parciales siguen disponibles y conservan los SKU omitidos.
+- Si no hay ningún SKU válido, se bloquea la aplicación salvo que se elija Reemplazar y se confirme expresamente retirar todos los descuentos. Un archivo estructuralmente inválido no puede aplicarse. SKU duplicados válidos o ambiguos en Odoo siguen bloqueando la importación para no elegir un descuento arbitrario.
+- Vista previa: número de omitidos y muestra de hasta 100 con número de fila real; para grupos, altas, cambios y retiros. El historial del grupo registra todos los motivos de omisión. Se exige revalidar si cambia la resolución de SKU.
+- No cambia la importación individual de reglas, recompensas o listas de precios ni la integración de bodegas. La aplicación sigue siendo atómica. Probar en Odoo antes de producción.

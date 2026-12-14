@@ -57,7 +57,7 @@ def _first_sheet_path(z):
     return path
 
 
-def read_first_sheet(payload):
+def read_first_sheet(payload, row_numbers=None):
     if not payload or len(payload) > MAX_XLSX_BYTES:
         raise ValueError('El archivo XLSX debe tener como máximo 8 MB.')
     try:
@@ -73,7 +73,7 @@ def read_first_sheet(payload):
         if data is None:
             raise ValueError('El Excel no contiene filas.')
         matrix = []
-        for row in data.findall(N + 'row'):
+        for physical_index, row in enumerate(data.findall(N + 'row'), 1):
             if len(matrix) >= MAX_DATA_ROWS + 1:
                 raise ValueError('El Excel supera el máximo de 10.000 productos.')
             cols = {}
@@ -96,6 +96,8 @@ def read_first_sheet(payload):
                     text = value_node.text or ''
                 cols[idx] = str(text).strip()
             if cols:
+                if row_numbers is not None:
+                    row_numbers.append(int(row.attrib.get('r', physical_index)))
                 matrix.append([cols.get(i, '') for i in range(max(cols) + 1)])
         if not matrix:
             raise ValueError('La primera hoja del Excel está vacía.')

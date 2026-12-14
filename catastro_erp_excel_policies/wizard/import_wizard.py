@@ -42,10 +42,12 @@ def _number(value, row_num, label, required=False):
     return result
 
 
-def _parse_rows(matrix, kind):
+def _parse_rows(matrix, kind, omitted=None, row_numbers=None):
     header = [_norm(s) for s in matrix[0]]
     indexes = {}
     for column, aliases in HEADERS.items():
+        if kind == 'policy' and omitted is not None and column not in ('sku', 'discount'):
+            continue
         found = [i for i, label in enumerate(header) if label in {_norm(a) for a in aliases}]
         if len(found) > 1:
             raise ValueError('Hay dos columnas para %s; use una sola.' % column)
@@ -59,13 +61,34 @@ def _parse_rows(matrix, kind):
         raise ValueError('Incluya precio_fijo o descuento_pct para cada SKU.')
     result = []
     seen = {}
-    for rowno, values in enumerate(matrix[1:], 2):
+    for offset, values in enumerate(matrix[1:], 1):
+        rowno = row_numbers[offset] if row_numbers is not None else offset + 1
         def cell(column):
             i = indexes.get(column)
             return values[i] if i is not None and i < len(values) else ''
         if not any(str(v).strip() for v in values):
             continue
         sku = str(cell('sku')).strip()
+        if kind == 'policy' and omitted is not None:
+            # El archivo crudo solo necesita SKU y descuento. Las demás columnas
+            # no intervienen en la política plana ni pueden invalidar una fila.
+            try:
+                if not sku:
+                    raise ValueError('Fila %s: SKU vacío.' % rowno)
+                raw = str(cell('discount')).strip()
+                if not re.fullmatch(r'[+-]?(?:[0-9]+(?:[.,][0-9]*)?|[.,][0-9]+)(?:[eE][+-]?[0-9]+)?\s*%?', raw):
+                    raise ValueError('Fila %s: descuento_pct vacío o no numérico.' % rowno)
+                disc = _number(raw, rowno, 'descuento_pct', required=True)
+                if not 0 < disc <= 100 or round(disc, 6) <= 0:
+                    raise ValueError('Fila %s: descuento fuera del rango permitido (>0 y <=100, hasta seis decimales).' % rowno)
+            except ValueError as exc:
+                omitted.append((rowno, sku, str(exc)))
+                continue
+            # Duplicados se revisan después de resolver SKU: los inexistentes
+            # pueden repetirse en el archivo crudo sin bloquear el lote.
+            result.append({'row': rowno, 'sku': sku, 'discount': round(disc, 6),
+                           'fixed': None, 'minimum_qty': 0})
+            continue
         if not sku:
             raise ValueError('Fila %s: SKU vacío.' % rowno)
         if sku in seen:
@@ -87,7 +110,7 @@ def _parse_rows(matrix, kind):
             raise ValueError('Fila %s: cantidad mínima inválida.' % rowno)
         result.append({'row': rowno, 'sku': sku, 'discount': disc,
                        'fixed': price, 'minimum_qty': minqty or 0})
-    if not result:
+    if not result and not (kind == 'policy' and omitted is not None):
         raise ValueError('El Excel no contiene productos debajo de las cabeceras.')
     return result
 
@@ -116,7 +139,7 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         ('replace', 'Reemplazar todos los descuentos de esta política'),
         ('update', 'Actualizar solo los SKU del Excel'),
         ('add', 'Añadir únicamente SKU nuevos'),
-    ], required=True, default='update', string='Operación del grupo')
+    ], required=True, default='replace', string='Operación del grupo')
     campaign_name = fields.Char(string='Nombre de política ERP')
     campaign_key = fields.Char(string='Código de política ERP',
                                help='Identificador estable para actualizar la misma política en futuras importaciones.')
@@ -139,6 +162,9 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         ('append', 'Añadir/actualizar sin quitar productos anteriores'),
         ('replace', 'Reemplazar productos gestionados desde Excel'),
     ], required=True, default='append')
+    allow_empty_policy = fields.Boolean(
+        string='Confirmo retirar todos los descuentos si no hay SKU válidos', default=False,
+        help='Solo para reemplazar una política completa que deba quedar sin descuentos.')
     file_data = fields.Binary(string='Archivo Excel (.xlsx)', required=True, attachment=False)
     filename = fields.Char(string='Nombre del archivo')
     preview_html = fields.Html(string='Resultado de validación', readonly=True, sanitize=True)
@@ -152,6 +178,8 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         company_id = vals.get('company_id') or self.env.context.get('default_company_id') or self.env.company.id
         company = self.env['res.company'].browse(company_id).exists()
         import_kind = vals.get('import_kind') or self.env.context.get('default_import_kind') or 'policy'
+        if import_kind == 'policy' and 'update_mode' in fields_list and 'default_update_mode' not in self.env.context:
+            vals['update_mode'] = 'replace'
         if company and import_kind != 'pricelist' and not (
                 import_kind == 'policy' and vals.get('policy_flow', self.env.context.get('default_policy_flow', 'group')) == 'group'):
             warehouses = company.catastro_erp_default_warehouse_ids.filtered(
@@ -162,6 +190,11 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                 if 'apply_warehouse_scope' in fields_list and 'default_apply_warehouse_scope' not in self.env.context:
                     vals['apply_warehouse_scope'] = True
         return vals
+
+    @api.onchange('import_kind')
+    def _onchange_import_kind_mode(self):
+        self.update_mode = 'replace' if self.import_kind == 'policy' else 'append'
+        self.allow_empty_policy = False
 
     @api.onchange('company_id')
     def _onchange_company_warehouse_defaults(self):
@@ -413,13 +446,19 @@ class CatastroERPExcelImportWizard(models.TransientModel):
 
     def _load_rows(self):
         payload = self._get_payload()
+        omitted = []
         try:
-            rows = _parse_rows(read_first_sheet(payload), self.import_kind)
+            if self.import_kind == 'policy':
+                row_numbers = []
+                matrix = read_first_sheet(payload, row_numbers=row_numbers)
+                rows = _parse_rows(matrix, self.import_kind, omitted, row_numbers)
+            else:
+                rows = _parse_rows(read_first_sheet(payload), self.import_kind)
         except ValueError as exc:
             raise ValidationError(str(exc)) from exc
-        return rows, payload
+        return rows, payload, omitted
 
-    def _resolve_skus(self, rows):
+    def _resolve_skus(self, rows, omitted=None):
         codes = [r['sku'] for r in rows]
         products = self.env['product.product'].with_company(self.company_id).search([
             ('default_code', 'in', codes), ('active', '=', True), ('sale_ok', '=', True),
@@ -429,18 +468,30 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         for product in products:
             by_sku[product.default_code].append(product)
         mistakes = []
+        valid = []
+        resolved = {}
         for row in rows:
             matches = by_sku.get(row['sku'], [])
             if len(matches) == 0:
-                mistakes.append('Fila %s: SKU %s inexistente, inactivo o no vendible.' % (row['row'], row['sku']))
+                message = 'Fila %s: SKU %s inexistente, inactivo o no vendible.' % (row['row'], row['sku'])
+                if self.import_kind == 'policy' and omitted is not None:
+                    omitted.append((row['row'], row['sku'], message))
+                else:
+                    mistakes.append(message)
             elif len(matches) > 1:
                 mistakes.append('Fila %s: SKU %s ambiguo (%s productos).' % (row['row'], row['sku'], len(matches)))
             else:
+                if self.import_kind == 'policy' and omitted is not None and row['sku'] in resolved:
+                    mistakes.append('SKU %s repetido en filas válidas %s y %s.' % (
+                        row['sku'], resolved[row['sku']], row['row']))
+                    continue
+                resolved[row['sku']] = row['row']
                 row['product'] = matches[0]
+                valid.append(row)
         if mistakes:
             raise ValidationError('No se importó ningún producto.\n' + '\n'.join(mistakes[:60]) +
                                   ('\n… y más errores.' if len(mistakes) > 60 else ''))
-        return rows
+        return valid
 
     def _check_context(self, rows):
         self._policy_group_check()
@@ -482,9 +533,15 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         return rows
 
     def _validated(self):
-        rows, payload = self._load_rows()
+        rows, payload, omitted = self._load_rows()
         self._check_context(rows)
-        rows = self._resolve_skus(rows)
+        rows = self._resolve_skus(rows, omitted)
+        if self.import_kind == 'policy' and not rows:
+            if not (self._is_policy_replace() and self.allow_empty_policy):
+                raise ValidationError('No hay SKU válidos. No se modificará la política. '
+                                      'Para dejarla sin descuentos, elija Reemplazar y confirme explícitamente '
+                                      'la retirada total. Filas omitidas: %d.\n%s' % (
+                                          len(omitted), '\n'.join(x[2] for x in sorted(omitted)[:20])))
         if self.import_kind == 'pricelist' and self.pricelist_id and not self.new_pricelist:
             items = self.env['product.pricelist.item'].search([
                 ('pricelist_id', '=', self.pricelist_id.id),
@@ -509,13 +566,33 @@ class CatastroERPExcelImportWizard(models.TransientModel):
             for program in existing:
                 if len(program.rule_ids) != 1 or len(program.reward_ids) != 1:
                     raise ValidationError('El programa ERP %s fue modificado manualmente. Revíselo.' % program.name)
-        return rows, payload
+        return rows, payload, sorted(omitted)
+
+    def _is_policy_replace(self):
+        return self.import_kind == 'policy' and (
+            self.group_operation == 'replace' if self._is_group_policy() else self.update_mode == 'replace')
+
+    def _omitted_preview(self, rows, omitted):
+        if self.import_kind != 'policy':
+            return ''
+        warning = ('Los SKU ausentes o sin una fila válida perderán el descuento de esta política.'
+                   if self._is_policy_replace() else
+                   'Las filas omitidas no modifican descuentos existentes en esta modalidad.')
+        if not rows and self._is_policy_replace():
+            warning += ' ATENCIÓN: se retirarán TODOS los descuentos de esta política.'
+        items = ''.join('<tr><td>%s</td><td>%s</td><td>%s</td></tr>' % (
+            num, html.escape(sku), html.escape(reason)) for num, sku, reason in omitted[:100])
+        return ('<p><strong>SKU válidos: %d | Filas omitidas: %d.</strong> %s</p>' % (
+                    len(rows), len(omitted), html.escape(warning)) +
+                ('<table class="table table-sm"><thead><tr><th>Fila Excel</th><th>SKU</th><th>Motivo</th></tr></thead>'
+                 '<tbody>%s</tbody></table><p>Mostrando %d de %d filas omitidas.</p>' % (
+                     items, min(100, len(omitted)), len(omitted)) if omitted else ''))
 
     def _reopen(self):
         return {'type': 'ir.actions.act_window', 'res_model': self._name,
                 'res_id': self.id, 'view_mode': 'form', 'target': 'new'}
 
-    def _preview_signature(self, payload, plan=None):
+    def _preview_signature(self, payload, plan=None, rows=None, omitted=None):
         controls = (self.import_kind, self.company_id.id, self.program_id.id,
                     self.rule_id.id, self.reward_id.id, self.campaign_name,
                     self.campaign_key, self.pricelist_id.id, self.new_pricelist,
@@ -528,11 +605,15 @@ class CatastroERPExcelImportWizard(models.TransientModel):
                          tuple(sorted(previous.items())), tuple(sorted(final.items())))
         else:
             controls += (self.policy_flow,)
+        if self.import_kind == 'policy':
+            controls += (self.allow_empty_policy,
+                         tuple((r['row'], r['sku'], r['product'].id, r['discount']) for r in rows),
+                         tuple(omitted))
         return sha256(payload + repr(controls).encode('utf-8')).hexdigest()
 
     def action_preview(self):
         self.ensure_one()
-        rows, payload = self._validated()
+        rows, payload, omitted = self._validated()
         preview_lines = []
         for r in rows[:20]:
             info = ('%s %%' % r['discount'] if r['discount'] is not None else
@@ -542,12 +623,12 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         rates = len({r['discount'] for r in rows if r['discount'] is not None})
         if self._is_group_policy():
             plan = self._group_plan(rows)
-            self.write({'preview_hash': self._preview_signature(payload, plan), 'preview_ok': True,
-                        'preview_html': self._group_preview_html(plan)})
+            self.write({'preview_hash': self._preview_signature(payload, plan, rows, omitted), 'preview_ok': True,
+                        'preview_html': self._omitted_preview(rows, omitted) + self._group_preview_html(plan)})
             return self._reopen()
         self.write({
-            'preview_hash': self._preview_signature(payload), 'preview_ok': True,
-            'preview_html': '<p><strong>Válido: %d SKU, %d porcentajes diferentes.</strong> '
+            'preview_hash': self._preview_signature(payload, rows=rows, omitted=omitted), 'preview_ok': True,
+            'preview_html': self._omitted_preview(rows, omitted) + '<p><strong>Válido: %d SKU, %d porcentajes diferentes.</strong> '
                             'Muestra de las primeras 20 filas. Ningún dato ha cambiado aún.</p>'
                             '<table class="table table-sm"><thead><tr><th>SKU</th><th>Producto</th><th>Valor</th></tr></thead>'
                             '<tbody>%s</tbody></table>' % (len(rows), rates, ''.join(preview_lines)),
@@ -707,9 +788,9 @@ class CatastroERPExcelImportWizard(models.TransientModel):
         if self.import_kind == 'policy':
             # Serialize ERP policy imports within the same company, including legacy mode.
             self.env.cr.execute('SELECT pg_advisory_xact_lock(%s, %s)', (179024811, self.company_id.id))
-        rows, payload = self._validated()
+        rows, payload, omitted = self._validated()
         plan = self._group_plan(rows) if self._is_group_policy() else None
-        if not self.preview_ok or self.preview_hash != self._preview_signature(payload, plan):
+        if not self.preview_ok or self.preview_hash != self._preview_signature(payload, plan, rows, omitted):
             raise ValidationError('Valide nuevamente el Excel antes de aplicar cambios.')
         if self._is_group_policy():
             previous, final, _snapshot = plan
@@ -720,13 +801,15 @@ class CatastroERPExcelImportWizard(models.TransientModel):
             self._upsert_policy(planned, force_replace=True)
             summary = ('Política %s: %d nuevos, %d actualizados, %d retirados, %d sin cambios. Total %d.' %
                        (self.policy_group_id.name, added, changed, removed, unchanged, len(final)))
+            summary += ' Filas omitidas: %d.' % len(omitted)
             self.env['catastro.erp.policy.import.log'].sudo().create({
                 'group_id': self.policy_group_id.id, 'user_id': self.env.uid,
                 'filename': self.filename, 'operation': self.group_operation,
-                'warehouse_names': ', '.join(self.warehouse_ids.mapped('display_name')), 'summary': summary,
+                'warehouse_names': ', '.join(self.warehouse_ids.mapped('display_name')),
+                'summary': summary + ('\n' + '\n'.join(x[2] for x in omitted) if omitted else ''),
             })
         elif self.import_kind == 'policy':
-            summary = self._upsert_policy(rows)
+            summary = self._upsert_policy(rows) + ' Filas omitidas: %d.' % len(omitted)
         elif self.import_kind == 'rule':
             summary = self._import_rule(rows)
         elif self.import_kind == 'reward':

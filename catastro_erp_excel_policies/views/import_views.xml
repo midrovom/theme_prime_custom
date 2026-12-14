@@ -12,6 +12,7 @@
                         <field name="policy_flow" invisible="import_kind != 'policy'"/>
                         <field name="update_mode" invisible="import_kind == 'policy' and policy_flow == 'group'"/>
                         <field name="group_operation" invisible="import_kind != 'policy' or policy_flow != 'group'"/>
+                        <field name="allow_empty_policy" invisible="import_kind != 'policy' or (policy_flow == 'group' and group_operation != 'replace') or (policy_flow != 'group' and update_mode != 'replace')"/>
                     </group>
                     <group string="Loyalty" invisible="import_kind == 'pricelist'">
                         <field name="program_id" invisible="import_kind == 'policy'" options="{'no_create': True}"/>
@@ -26,7 +27,7 @@
                         <field name="campaign_key" invisible="import_kind != 'policy'" readonly="policy_flow == 'group'"
                                force_save="1" placeholder="PROMO-ERP-2026-11"/>
                         <div colspan="2" class="text-muted" invisible="import_kind != 'policy' or policy_flow != 'group'">
-                            Reemplazar retira SKU ausentes del Excel. Actualizar conserva SKU ausentes. Añadir conserva todos los descuentos existentes.
+                            Reemplazar (predeterminado) deja vigentes solo los SKU válidos del Excel. Actualizar conserva SKU ausentes. Añadir conserva todos los descuentos existentes.
                             Solo se modifica la política seleccionada.
                         </div>
                     </group>
@@ -61,6 +62,11 @@
                             Solo archivos .xlsx con cabecera en la primera hoja. Máximo 8 MB / 10.000 SKU.
                             Use SKU como texto para conservar ceros iniciales.
                             En porcentajes ingrese 15 para 15%, no 0,15.
+                        </div>
+                        <div colspan="2" class="text-muted" invisible="import_kind != 'policy'">
+                            Puede subir el archivo ERP crudo: se omiten SKU inexistentes, porcentajes vacíos, cero o inválidos.
+                            En Reemplazar, cualquier SKU sin una fila válida deja de tener descuento en esta política.
+                            Revise los retiros y las filas omitidas antes de aplicar.
                         </div>
                     </group>
                     <group string="Plantillas de ejemplo" colspan="2">
