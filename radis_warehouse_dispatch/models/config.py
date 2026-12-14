@@ -40,7 +40,7 @@ class ERPConfig(models.Model):
     _description = 'Conexión ERP de despachos'
     company_id = fields.Many2one('res.company', required=True, default=lambda s:s.env.company, ondelete='restrict')
     name = fields.Char(default='Integración ERP', required=True)
-    company_code = fields.Char('Código empresa ERP', required=True)
+    company_code = fields.Char('Código empresa ERP', related='company_id.company_registry', store=True, readonly=True)
     base_url = fields.Char('URL antigua (no utilizada)', readonly=True)
     token = fields.Char('Token antiguo (no utilizado)', copy=False, groups=ADM, readonly=True)
     timeout = fields.Integer('Timeout antiguo (no utilizado)', default=15, readonly=True)

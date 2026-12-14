@@ -5,3 +5,5 @@ from . import logistics_link
 from . import local_logistics
 
 from . import planning
+
+from . import pending

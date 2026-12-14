@@ -75,7 +75,7 @@ class Dispatch(models.Model):
     @api.model
     def _start(self, control, doc):
         control._dispatch_check()
-        cfg = self.env['radis.dispatch.config']._for_company(control.company_id)
+        cfg = self.env['radis.dispatch.config']._pending_config(control.company_id)
         doc = validated(logic.text,doc,'documento_id',120)
         domain=[('company_id','=',control.company_id.id),('control_id','=',control.id),('document_id','=',doc),('state','in',ACTIVE)]
         existing=self.sudo().search(domain,limit=1)
@@ -83,7 +83,7 @@ class Dispatch(models.Model):
             if existing.owner_id != self.env.user and not self.env.user.has_group(SUP):
                 raise UserError(_('La factura ya está en preparación o confirmación por otro usuario.'))
             return existing.with_env(self.env)
-        data = cfg._request('facturas/detalle',{'bodega':control.code,'tipo_documento':'FA','documento_id':doc})
+        data = self.env['radis.dispatch.pending.document']._detail_for(control,doc)
         info=validated(logic.invoice,data,cfg.company_code,control.code,doc)
         if not any(l['cantidad_pendiente'] for l in info['productos']):
             raise UserError(_('Factura sin saldo pendiente.'))

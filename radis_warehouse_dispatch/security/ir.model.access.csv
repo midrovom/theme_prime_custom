@@ -26,3 +26,5 @@ access_pick_event_operator,Evento picking operador,model_radis_pick_event,group_
 access_pick_serial_operator,Serie picking operador,model_radis_pick_serial,group_operator,1,0,0,0
 access_pick_release_supervisor,Salida picking supervisor,model_radis_pick_release,group_supervisor,1,0,0,0
 access_pick_operation_operator,Operacion picking operador,model_radis_pick_operation,group_operator,1,1,1,1
+access_pending_document_supervisor,Documentos ERP supervisor,model_radis_dispatch_pending_document,group_supervisor,1,0,0,0
+access_pending_line_supervisor,Lineas ERP supervisor,model_radis_dispatch_pending_line,group_supervisor,1,0,0,0

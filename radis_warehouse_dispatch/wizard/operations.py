@@ -29,29 +29,34 @@ class PendingWizard(models.TransientModel):
     has_more=fields.Boolean(readonly=True)
     row_ids=fields.One2many('radis.dispatch.pending.row','wizard_id')
 
+    last_sync=fields.Datetime('Última carga completa',readonly=True)
+    sync_error=fields.Text('Último error automático',readonly=True)
+
+    def action_sync_pending(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.control_id._dispatch_check()
+        cfg=self.env['radis.dispatch.config']._pending_config(self.env.company)
+        cfg._sync_pending()
+        return self._fetch(1)
+
     def _fetch(self,page):
         self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.control_id._dispatch_check()
         if self.date_from and self.date_to and self.date_from>self.date_to: raise UserError(_('Rango de fechas inválido.'))
-        cfg=self.env['radis.dispatch.config']._for_company(self.control_id.company_id)
-        result=cfg._request('facturas/pendientes',{'bodega':self.control_id.code,'tipo_documento':'FA','buscar':(self.search_text or '')[:120],
-            'desde':fields.Date.to_string(self.date_from) if self.date_from else None,'hasta':fields.Date.to_string(self.date_to) if self.date_to else None,'pagina':page,'limite':100})
-        rows=result.get('facturas')
-        if not isinstance(rows,list) or len(rows)>100 or type(result.get('hay_mas')) is not bool: raise UserError(_('Listado ERP inválido.'))
-        vals=[]; seen=set()
+        cfg=self.env['radis.dispatch.config']._pending_config(self.env.company)
+        if not cfg.pending_last_sync: raise UserError(_('Ejecute Sincronizar ERP para obtener la primera carga.'))
+        domain=[('company_id','=',self.env.company.id),('company_code','=',cfg.company_code),('control_id','=',self.control_id.id)]
+        if self.date_from: domain.append(('document_date','>=',self.date_from))
+        if self.date_to: domain.append(('document_date','<=',self.date_to))
+        if self.search_text: domain+=['|',('document_number','ilike',self.search_text),('customer','ilike',self.search_text)]
+        rows=self.env['radis.dispatch.pending.document'].search(domain,offset=(page-1)*100,limit=101)
         existing=self.env['radis.dispatch'].search([('company_id','=',self.env.company.id),('control_id','=',self.control_id.id),('state','in',ACTIVE)])
         by_doc={d.document_id:d for d in existing}
         plans={o.document_id:o for o in self.env['radis.pick.order'].search([('company_id','=',self.env.company.id),('control_id','=',self.control_id.id),('state','in',['draft','active'])])}
-        for r in rows:
-            if not isinstance(r,dict) or r.get('empresa')!=cfg.company_code or r.get('bodega')!=self.control_id.code or r.get('tipo_documento')!='FA': raise UserError(_('Factura fuera del alcance solicitado.'))
-            doc=validated(logic.text,r.get('documento_id'),'documento_id',120)
-            if doc in seen: raise UserError(_('El ERP devolvió facturas duplicadas.'))
-            seen.add(doc)
-            pending=validated(logic.quantity,r.get('cantidad_pendiente'),'m2')
-            if not pending: continue
-            d=by_doc.get(doc); plan=plans.get(doc)
-            vals.append(fields.Command.create(dict(document_id=doc,invoice_number=validated(logic.text,r.get('numero_factura'),'numero_factura',120),customer=validated(logic.text,r.get('cliente'),'cliente'),pending=pending,
+        vals=[]
+        for r in rows[:100]:
+            d=by_doc.get(r.document_id); plan=plans.get(r.document_id)
+            vals.append(fields.Command.create(dict(document_id=r.document_id,document_ref=r.id,invoice_number=r.document_number,customer=r.customer,pending=r.pending,
                 status=('Sin publicar' if plan.state=='draft' else 'Planificado por sectores') if plan else dict(d._fields['state'].selection).get(d.state) if d else 'Disponible',owner=(plan.planned_by.display_name or '') if plan else d.owner_id.display_name if d else '')))
-        self.write({'row_ids':[fields.Command.clear()]+vals,'page':page,'has_more':result['hay_mas']})
+        self.write({'row_ids':[fields.Command.clear()]+vals,'page':page,'has_more':len(rows)>100,'last_sync':cfg.pending_last_sync,'sync_error':cfg.pending_last_error})
         return open_wizard(self)
 
     def action_search(self): return self._fetch(1)
@@ -64,9 +69,19 @@ class PendingRow(models.TransientModel):
     _description='Resultado de facturas ERP'
     wizard_id=fields.Many2one('radis.dispatch.pending.wizard',required=True,ondelete='cascade')
     document_id=fields.Char(readonly=True)
+    document_ref=fields.Many2one('radis.dispatch.pending.document',readonly=True,ondelete='set null')
+
+    def action_detail(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.wizard_id.control_id._dispatch_check()
+        rec=self.document_ref
+        if not rec: raise UserError(_('Documento ya no disponible. Actualice el listado.'))
+        rec.check_access('read')
+        if rec.control_id!=self.wizard_id.control_id or rec.document_id!=self.document_id: raise AccessError(_('Documento fuera del alcance.'))
+        return {'type':'ir.actions.act_window','res_model':rec._name,'res_id':rec.id,'view_mode':'form','target':'new'}
+
     invoice_number=fields.Char('Factura',readonly=True)
     customer=fields.Char('Cliente',readonly=True)
-    pending=fields.Float('Pendiente (referencial ERP)',digits=(16,3),readonly=True)
+    pending=fields.Float('Pendiente (referencial ERP)',digits=(16,4),readonly=True)
     status=fields.Char('Situación',readonly=True)
     owner=fields.Char('Responsable',readonly=True)
 
