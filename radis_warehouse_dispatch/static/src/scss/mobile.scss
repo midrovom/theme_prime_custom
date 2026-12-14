@@ -9,6 +9,7 @@
     .radis_card_progress { height: .45rem; border-radius: .3rem; background: rgba(128,128,128,.22); overflow: hidden; }
     .radis_card_progress > div { height: 100%; background: #198754; }
     .radis_touch { display: block; width: 100%; min-height: 44px; white-space: normal; }
+    a.radis_touch { display: flex; align-items: center; justify-content: center; }
     .badge { white-space: normal; text-align: right; overflow-wrap: anywhere; max-width: 55%; }
 }
 @media (max-width: 767.98px) {

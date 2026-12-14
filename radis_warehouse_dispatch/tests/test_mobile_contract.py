@@ -49,3 +49,18 @@ class MobileContract(unittest.TestCase):
         self.assertIn('views/mobile.xml',manifest['data'])
         for asset in manifest['assets']['web.assets_backend']:
             self.assertTrue((ROOT/asset.split('/',1)[1]).is_file())
+
+    def test_kanban_open_links_are_native_and_accessible(self):
+        arch=ET.parse(ROOT/'views/mobile.xml')
+        for xmlid in ('view_pick_order_kanban','view_pick_task_kanban','view_dispatch_kanban','view_dispatch_batch_kanban'):
+            node=arch.find(f".//record[@id='{xmlid}']")
+            links=node.findall(".//a[@type='open']")
+            self.assertEqual(len(links),1,xmlid)
+            self.assertEqual(links[0].get('role'),'button')
+            self.assertIn('radis_touch',links[0].get('class','').split())
+            self.assertTrue((links[0].text or '').strip())
+    def test_typed_buttons_satisfy_odoo_name_validation(self):
+        for file in (ROOT/'views').glob('*.xml'):
+            for btn in ET.parse(file).iter('button'):
+                if btn.get('type') and btn.get('type')!='edit' and not btn.get('special'):
+                    self.assertTrue(btn.get('name'),(file,btn.attrib))

@@ -27,6 +27,8 @@ for file in manifest['data']:
             for key in ('ref','parent','action'):
                 if node.get(key): refs.append((file,node.get(key)))
             for ref in re.findall(r"ref\(['\"]([^'\"]+)['\"]\)",node.get('eval','')): refs.append((file,ref))
+            if node.tag=='button' and node.get('type') and node.get('type')!='edit' and not node.get('special'):
+                assert node.get('name'), (file, 'Button must have a name', node.get('type'), node.get('string'))
             if node.tag=='button' and node.get('type')=='object': assert node.get('name') in methods,(file,node.get('name'))
 for f,ref in refs:
     if '.' not in ref: assert ref in ids or ref in models,(f,ref)

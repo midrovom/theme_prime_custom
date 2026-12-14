@@ -1,3 +1,7 @@
+# Actualización R1.5.1 — corrección de instalación Kanban
+
+Se sustituyen cuatro botones `type="open"` sin nombre por enlaces Kanban nativos `a type="open" role="button"`, conservando sus etiquetas y tamaño táctil. Sin cambios de modelos, datos, API ni permisos.
+
 # Actualización R1.5
 
 Consulte `OPERACION_MOVIL_R1_5.md` para la nueva pantalla de pendientes, diagnóstico de bodegas y vistas móviles. Las instrucciones históricas de R1.4 y anteriores se mantienen como referencia.
