@@ -1,6 +1,6 @@
 from unittest.mock import patch
 
-from odoo.exceptions import UserError
+from odoo.exceptions import AccessError, UserError
 from odoo.tests import TransactionCase, tagged
 
 
@@ -138,14 +138,47 @@ class TestCommissionSnapshot(TransactionCase):
         result = self.env["commission.result"].create({
             "settlement_id": settlement.id, "seller_id": seller.id, "total_sales": 100, "total_commission": 1,
         })
-        dashboard = self.env["commission.dashboard.line"].create({
+        dashboard = self.env["commission.dashboard.line"].sudo().create({
             "settlement_id": settlement.id, "result_id": result.id, "period_id": self.period.id,
             "period_month": "2099-01-01", "component": "sales", "gross_sales": 100,
         })
         self.period.write({"settlement_id": settlement.id, "state": "calculated"})
-        response = self.run_rows([self.row(total=200)])
-        self.assertFalse(response["errors"])
+        # The real error occurred with a regular commission manager, not uid 1.
+        # Sales-only analytics have no result_id, so deleting results alone
+        # would leave these rows behind.
+        sales_dashboard = self.env["commission.dashboard.line"].sudo().create({
+            "settlement_id": settlement.id, "period_id": self.period.id,
+            "period_month": "2099-01-01", "component": "sales", "gross_sales": 100,
+        })
+        other_period = self.Period.create({
+            "name": "Prueba otro período febrero 2099", "date_start": "2099-02-01",
+            "date_end": "2099-02-28",
+        })
+        other_settlement = self.env["commission.settlement"].create({
+            "period_id": other_period.id, "state": "calculated",
+        })
+        other_dashboard = self.env["commission.dashboard.line"].sudo().create({
+            "settlement_id": other_settlement.id, "period_id": other_period.id,
+            "period_month": "2099-02-01", "component": "sales", "gross_sales": 300,
+        })
+        company = self.sync.company_id
+        manager = self.env["res.users"].sudo().with_context(no_reset_password=True).create({
+            "name": "Snapshot Commission Manager", "login": "snapshot_commission_manager_122",
+            "company_id": company.id, "company_ids": [(6, 0, [company.id])],
+            "groups_id": [(6, 0, [self.env.ref("base.group_user").id,
+                self.env.ref("transcash_commission.group_commission_manager").id])],
+        })
+        manager_sync = self.sync.with_user(manager).with_context(allowed_company_ids=[company.id])
+        self.assertFalse(manager_sync.env.su)
+        with self.assertRaises(AccessError):
+            sales_dashboard.with_user(manager).unlink()
+        response = self.run_rows([self.row(total=200)], sync=manager_sync)
+        self.assertFalse(response["errors"], response["errors"])
         self.assertEqual(self.period.state, "draft")
+        self.assertFalse(sales_dashboard.exists())
+        self.assertTrue(other_dashboard.exists())
+        self.assertEqual(other_settlement.state, "calculated")
+        self.assertEqual(self.own_sales().mapped("total_net"), [200])
         self.assertEqual(settlement.state, "draft")
         self.assertEqual(self.period.settlement_id, settlement)
         self.assertFalse(result.exists())

@@ -202,7 +202,13 @@ class CommissionSync(models.Model):
     def _bridge_invalidate_settlements(self, periods, settlements):
         """Clear obsolete results and analytics, keeping settings and settlement IDs."""
         if settlements:
-            self.env["commission.dashboard.line"].search([
+            # Dashboard snapshots are intentionally read-only for commission
+            # managers. Like _rebuild_dashboard_lines() in goal_rules, elevate
+            # ONLY the derived analytics cleanup, never the sales or results.
+            # run_sync already checks the manager role, locks the operation and
+            # rejects closed periods before reaching this private method.
+            settlements.check_access("write")
+            self.env["commission.dashboard.line"].sudo().search([
                 ("settlement_id", "in", settlements.ids),
             ]).unlink()
             settlements.mapped("result_ids").unlink()

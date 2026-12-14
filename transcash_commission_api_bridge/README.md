@@ -1,6 +1,6 @@
 # Transcash Commissions - API Administrator Bridge
 
-Versión **18.0.1.2.1**, para Odoo 18.
+Versión **18.0.1.2.2**, para Odoo 18.
 
 ## Instalación / actualización
 
@@ -24,6 +24,14 @@ Se elimina el `company_id=self.env.company.id` introducido en la acción de per�
 Si la sincronización ya falló con «My Company», abrir Comisiones > Operación > Sincronización, crear una nueva sincronización con las mismas fechas (o editar la fallida si no tiene ventas vinculadas), seleccionar la compañía real de la configuración API y verificar el campo Configuración API antes de pulsar Sincronizar ahora. La compañía debe estar habilitada en la sesión. El campo Compañía se muestra sin depender del grupo multiempresa; no es editable mientras se ejecuta o hay ventas vinculadas. Para futuras sincronizaciones desde el período, configurar el valor predeterminado adecuado de compañía en Odoo o activar la compañía correspondiente.
 
 No se modifica la política de recarga, las exclusiones, el dashboard ni las protecciones de 1.2.0.
+
+## Corrección 18.0.1.2.2: permisos de la analítica
+
+El grupo Comisiones / Administrador tiene deliberadamente acceso de solo lectura a `commission.dashboard.line`, igual que el grupo de consulta. En 1.2.1, `_bridge_invalidate_settlements()` intentaba eliminar el dashboard obsoleto con los permisos del usuario, provocando `AccessError` al final de la recarga.
+
+Se utiliza `sudo()` únicamente para la búsqueda y eliminación de líneas analíticas cuyo `settlement_id` pertenece a las liquidaciones afectadas. Es el mismo patrón que usa `_rebuild_dashboard_lines()` del módulo de metas. Antes se comprueba el permiso de escritura de las liquidaciones; siguen aplicándose la comprobación del grupo administrador, la protección de períodos aprobados/pagados y el savepoint atómico. Las ACL permanecen intactas: no se concede permiso de eliminación manual del dashboard, ni se eleva la creación/eliminación de ventas, resultados o períodos. No cambia ninguna configuración ni lógica de conexión de la API.
+
+Se amplía la prueba de invalidación para ejecutarla con un usuario de Comisiones / Administrador sin privilegios de superusuario, comprobar que no puede eliminar analítica manualmente y verificar que se conservan las líneas de un período no afectado. La prueba de rollback permanece incluida. Validación local de sintaxis, XML, manifest, comparación de cambios y prueba aislada del método con dobles de prueba; no se ejecutó el runtime Odoo/PostgreSQL ni la API real en este entorno.
 
 ## Recarga completa
 
