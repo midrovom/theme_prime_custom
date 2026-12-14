@@ -1,3 +1,39 @@
 <odoo>
- <record id="view_pending_document_form" model="ir.ui.view"><field name="name">radis.dispatch.pending.document.form</field><field name="model">radis.dispatch.pending.document</field><field name="arch" type="xml"><form create="0" edit="0" delete="0"><sheet><group><field name="document_type"/><field name="document_number"/><field name="document_date"/><field name="control_id"/><field name="customer"/><field name="synced_at"/></group><field name="line_ids"><list create="0" edit="0" delete="0"><field name="sku"/><field name="description"/><field name="product_id"/><field name="unit"/><field name="sold"/><field name="sent"/><field name="pending"/><field name="serial_status"/></list></field><div class="text-muted">Copia operativa; no representa una reserva de inventario. La confirmación se valida en el ERP.</div></sheet><footer><button name="action_plan" string="Planificar" type="object" class="oe_highlight"/><button string="Cerrar" special="cancel"/></footer></form></field></record>
+ <record id="view_pending_document_kanban" model="ir.ui.view">
+  <field name="name">radis.dispatch.pending.document.kanban</field><field name="model">radis.dispatch.pending.document</field>
+  <field name="arch" type="xml">
+   <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" group_create="0" group_edit="0" group_delete="0" groups_draggable="0">
+    <header><button name="action_sync_from_ui" type="object" string="Sincronizar ERP" display="always"/></header>
+    <field name="missing_product_count"/>
+    <templates><t t-name="card">
+     <div class="d-flex justify-content-between align-items-start gap-2"><div class="radis_card_label">DOCUMENTO ERP</div><field name="status_label" class="badge text-bg-secondary"/></div>
+     <div class="radis_card_title"><field name="document_number"/></div>
+     <div class="fw-semibold text-break"><field name="customer"/></div>
+     <div class="radis_card_meta"><i class="fa fa-archive me-1" title="Bodega"/><field name="control_id"/></div>
+     <div class="radis_card_meta"><i class="fa fa-calendar me-1" title="Fecha"/><field name="document_date"/></div>
+     <div class="radis_card_metric"><span>Líneas pendientes</span><strong><field name="line_count"/></strong></div>
+     <div t-if="record.missing_product_count.raw_value" class="text-warning fw-semibold"><field name="missing_product_count"/> sin producto Odoo</div>
+     <button name="action_plan" type="object" string="Planificar / abrir orden" class="btn btn-primary radis_touch mt-2">Planificar / abrir orden</button>
+     <div class="small text-muted mt-1">Toque la tarjeta para ver productos.</div>
+    </t></templates>
+   </kanban>
+  </field>
+ </record>
+ <record id="view_pending_document_list" model="ir.ui.view">
+  <field name="name">radis.dispatch.pending.document.list</field><field name="model">radis.dispatch.pending.document</field>
+  <field name="arch" type="xml"><list create="0" edit="0" delete="0"><header><button name="action_sync_from_ui" type="object" string="Sincronizar ERP" display="always"/><button name="action_plan_selected" type="object" string="Planificar seleccionados"/></header><field name="document_number"/><field name="customer"/><field name="control_id"/><field name="document_date"/><field name="line_count"/><field name="missing_product_count" optional="show"/><field name="status_label"/><field name="synced_at" optional="hide"/><button name="action_plan" type="object" string="Planificar"/></list></field>
+ </record>
+ <record id="view_pending_document_search" model="ir.ui.view">
+  <field name="name">radis.dispatch.pending.document.search</field><field name="model">radis.dispatch.pending.document</field>
+  <field name="arch" type="xml"><search><field name="document_number"/><field name="customer"/><field name="control_id"/><field name="warehouse_code"/><field name="document_date"/><filter name="missing_product" string="SKU sin vincular" domain="[('missing_product_count','&gt;',0)]"/><filter name="date" string="Fecha documento" date="document_date"/><group expand="0" string="Agrupar por"><filter name="by_warehouse" string="Bodega" context="{'group_by':'control_id'}"/><filter name="by_date" string="Fecha" context="{'group_by':'document_date:day'}"/></group></search></field>
+ </record>
+ <record id="view_pending_document_form" model="ir.ui.view">
+  <field name="name">radis.dispatch.pending.document.form</field><field name="model">radis.dispatch.pending.document</field>
+  <field name="arch" type="xml"><form create="0" edit="0" delete="0" class="radis_dispatch_mobile_form"><header><button name="action_plan" string="Planificar / abrir orden" type="object" class="oe_highlight"/></header><sheet>
+   <div class="oe_title"><h1><field name="document_number"/></h1><field name="customer"/></div><group><group><field name="document_type"/><field name="document_date"/><field name="control_id"/><field name="status_label"/></group><group><field name="line_count"/><field name="missing_product_count"/><field name="synced_at"/></group></group>
+   <separator string="Productos pendientes"/>
+   <field name="line_ids" mode="list,kanban"><list create="0" edit="0" delete="0"><field name="sku"/><field name="description"/><field name="product_id"/><field name="unit"/><field name="sold"/><field name="sent"/><field name="pending"/><field name="serial_status"/></list>
+    <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" can_open="0" records_draggable="0"><templates><t t-name="card"><div class="radis_card_label"><field name="sku"/></div><div class="fw-semibold text-break"><field name="description"/></div><div class="radis_card_meta"><field name="unit"/></div><div class="radis_card_metric"><span>Pendiente</span><strong><field name="pending"/></strong></div><div class="d-flex flex-wrap justify-content-between gap-2"><span>Documento: <field name="sold"/></span><span>Despachado: <field name="sent"/></span></div><div class="small">Serie: <field name="serial_status"/></div></t></templates></kanban>
+   </field><div class="text-muted">Copia operativa; no representa una reserva de inventario. La confirmación se valida en el ERP.</div></sheet></form></field>
+ </record>
 </odoo>

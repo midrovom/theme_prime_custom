@@ -287,6 +287,14 @@ class PickTask(models.Model):
     _description='Tarea de picking por producto y sector'
     _rec_name='task_label'
     task_label=fields.Char(compute='_label')
+    can_operate=fields.Boolean(compute='_compute_can_operate')
+
+    @api.depends('user_id','order_state','remaining')
+    @api.depends_context('uid')
+    def _compute_can_operate(self):
+        for task in self:
+            task.can_operate=task.user_id==self.env.user and task.order_state=='active' and task.remaining>0
+
 
     def _label(self):
         for t in self: t.task_label='TAR-%s · %s'%(t.id or 'Nuevo',t.sku or '')

@@ -1,3 +1,7 @@
+# Actualización R1.5
+
+Consulte `OPERACION_MOVIL_R1_5.md` para la nueva pantalla de pendientes, diagnóstico de bodegas y vistas móviles. Las instrucciones históricas de R1.4 y anteriores se mantienen como referencia.
+
 # RADIS Warehouse Dispatch R1.3.1 — Planificación y picking por sectores
 
 Versión 18.0.1.3.1. Actualiza únicamente `radis_warehouse_dispatch`. No modifica Smart Warehouse R1.7, Logística Transcash ni Guías API.

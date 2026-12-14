@@ -49,3 +49,11 @@ def snapshot(response, company):
         grouped[key].append(dict(r,empresa=company,documento_id=key[1],bodega=key[2],linea_id=line,sku=sku,numero_documento=number,fecha=day,
             cantidad_documento=float(sold),cantidad_despachada=float(sent),cantidad_pendiente=float(pending)))
     return dict(grouped)
+
+
+def warehouse_summary(groups, controls):
+    """Count grouped documents (not ERP detail rows), by exact control code."""
+    counts=defaultdict(int)
+    for key in groups:
+        counts[key[2]]+=1
+    return [(code,count,code in controls) for code,count in sorted(counts.items())]

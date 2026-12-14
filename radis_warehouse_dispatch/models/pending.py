@@ -13,9 +13,10 @@ class PendingDocument(models.Model):
     _name='radis.dispatch.pending.document'
     _description='Documento pendiente sincronizado del ERP'
     _order='document_date, document_id, id'
+    _rec_name='document_number'
     company_id=fields.Many2one('res.company',required=True,index=True,ondelete='cascade')
     company_code=fields.Char(required=True,index=True)
-    control_id=fields.Many2one('radis.warehouse.control',required=True,index=True,ondelete='cascade')
+    control_id=fields.Many2one('radis.warehouse.control',string='Bodega',required=True,index=True,ondelete='cascade')
     document_type=fields.Char(required=True)
     document_id=fields.Char(required=True,index=True)
     destination_warehouse=fields.Char(required=False)
@@ -24,6 +25,43 @@ class PendingDocument(models.Model):
     customer=fields.Char('Destinatario')
     pending=fields.Float('Pendiente referencial (varias unidades)',digits=(16,4))
     synced_at=fields.Datetime('Sincronizado')
+    warehouse_code=fields.Char('Código bodega ERP',related='control_id.code',store=True)
+    line_count=fields.Integer('Líneas pendientes',compute='_counts',store=True)
+    missing_product_count=fields.Integer('SKU sin vincular',compute='_counts',store=True)
+    status_label=fields.Char('Situación',compute='_status_label')
+
+    @api.depends('line_ids','line_ids.product_id')
+    def _counts(self):
+        for doc in self:
+            doc.line_count=len(doc.line_ids)
+            doc.missing_product_count=len(doc.line_ids.filtered(lambda line:not line.product_id))
+
+    def _status_label(self):
+        from .dispatch import ACTIVE, STATES
+        scope=[('company_id','in',self.company_id.ids),('control_id','in',self.control_id.ids),('document_id','in',self.mapped('document_id'))]
+        orders=self.env['radis.pick.order'].search(scope+[('state','in',['draft','active'])])
+        dispatches=self.env['radis.dispatch'].search(scope+[('state','in',ACTIVE)])
+        key=lambda r:(r.company_id.id,r.control_id.id,r.document_id)
+        labels={key(d):dict(STATES).get(d.state) for d in dispatches}
+        labels.update({key(o):_('Sin publicar') if o.state=='draft' else _('Planificado por sectores') for o in orders})
+        for doc in self:
+            doc.status_label=labels.get(key(doc),_('Disponible'))
+
+    def action_sync_from_ui(self):
+        require(self.env,SUP)
+        cfg=self.env['radis.dispatch.config']._pending_config(self.env.company)
+        cfg._sync_pending()
+        return cfg._pending_notification(reload=True)
+
+    def action_plan_selected(self):
+        require(self.env,SUP); self.check_access('read')
+        if not self: raise UserError(_('Seleccione documentos para planificar.'))
+        orders=self.env['radis.pick.order']
+        for doc in self.sorted('id'):
+            doc.control_id._dispatch_check()
+            orders |= orders._from_document(doc.control_id,doc.document_id)
+        return {'type':'ir.actions.act_window','name':_('Órdenes seleccionadas'),'res_model':orders._name,'view_mode':'kanban,list,form','domain':[('id','in',orders.ids)],'target':'current'}
+
     line_ids=fields.One2many('radis.dispatch.pending.line','document_ref')
     _sql_constraints=[('identity_unique','unique(company_id,control_id,document_type,document_id)','Documento pendiente duplicado.')]
 
@@ -73,6 +111,32 @@ class PendingConfig(models.Model):
     pending_sync_enabled=fields.Boolean('Sincronización automática de pendientes',default=False)
     pending_last_sync=fields.Datetime('Última carga completa',readonly=True)
     pending_last_error=fields.Text('Último error de pendientes',readonly=True)
+    pending_received_count=fields.Integer('Documentos recibidos',readonly=True)
+    pending_saved_count=fields.Integer('Documentos vinculados',readonly=True)
+    pending_unmapped_count=fields.Integer('Documentos sin bodega de control',readonly=True)
+    pending_warehouse_report=fields.Text('Bodegas recibidas / resultado',readonly=True)
+
+    def _pending_notification(self,reload=False):
+        self.ensure_one()
+        user_env=self.env['radis.dispatch.pending.document'].with_user(self.env.uid).sudo(False)
+        visible=user_env.search_count([('company_id','=',self.company_id.id),('control_id.dispatch_user_ids','in',[self.env.uid])])
+        authorized=user_env.env['radis.warehouse.control'].search_count([('company_id','=',self.company_id.id),('dispatch_user_ids','in',[self.env.uid])])
+        # cfg is sudo; explicitly drop sudo for the visible count.
+        msg=_('Documentos visibles para su usuario: %s.') % visible
+        if user_env.env.user.has_group(ADM):
+            msg+=_(' Recibidos: %s; vinculados: %s; sin bodega: %s.') % (self.pending_received_count,self.pending_saved_count,self.pending_unmapped_count)
+            if self.pending_unmapped_count:
+                msg+=_(' Revise Bodegas recibidas / resultado en Conexión ERP.')
+        if not authorized:
+            msg+=_(' Su usuario no tiene ninguna bodega autorizada en esta compañía.')
+        elif not visible:
+            msg+=_(' No hay pendientes vinculados a sus bodegas autorizadas.')
+        if not visible:
+            msg+=_(' Revise Permisos por bodega y Conexión ERP.')
+        params={'title':_('Sincronización ERP'),'message':msg,'type':'warning' if self.pending_unmapped_count or not visible else 'success','sticky':bool(self.pending_unmapped_count or not visible)}
+        if reload: params['next']={'type':'ir.actions.client','tag':'reload'}
+        return {'type':'ir.actions.client','tag':'display_notification','params':params}
+
 
     @api.model
     def _pending_config(self,company):
@@ -119,6 +183,7 @@ class PendingConfig(models.Model):
             sku=p.default_code
             product_map[sku]=False if sku in product_map or not p.active else p.id
         now=fields.Datetime.now(); keep=[]; ignored=0
+        warehouse_counts=pending_contract.warehouse_summary(groups,by_code)
         for (kind,doc,warehouse,destination),rows in groups.items():
             control=by_code.get(warehouse)
             if not control: ignored+=1; continue
@@ -132,7 +197,8 @@ class PendingConfig(models.Model):
             else: record=D.create(vals)
             keep.append(record.id)
         (existing-D.browse(keep)).unlink()
-        self.write({'pending_last_sync':now,'pending_last_error':False})
+        report='\n'.join('%s — %s documento(s) — %s' % (code,count,_('Vinculada') if mapped else _('SIN BODEGA DE CONTROL')) for code,count,mapped in warehouse_counts)
+        self.write({'pending_last_sync':now,'pending_last_error':False,'pending_received_count':len(groups),'pending_saved_count':len(keep),'pending_unmapped_count':ignored,'pending_warehouse_report':report or _('ERP sin documentos pendientes.')})
         if ignored: _logger.warning('RADIS: %s documentos de bodegas no homologadas, compañía %s',ignored,company.id)
         return True
 
@@ -140,7 +206,7 @@ class PendingConfig(models.Model):
         require(self.env,ADM); self.ensure_one(); self.check_access('read')
         if self.company_id!=self.env.company: raise UserError(_('Seleccione la compañía activa.'))
         self.sudo()._sync_pending()
-        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'ERP','message':'Carga completa de pendientes aplicada.','type':'success'}}
+        return self.sudo()._pending_notification()
 
     @api.model
     def _cron_sync_pending(self):

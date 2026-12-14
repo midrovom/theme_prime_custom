@@ -1,0 +1,21 @@
+// Scoped to RADIS Despachos; no changes to other modules or the Odoo theme.
+.radis_dispatch_cards {
+    .o_kanban_record { border-radius: .7rem; }
+    .radis_card_label { font-size: .73rem; font-weight: 700; letter-spacing: .035em; opacity: .78; }
+    .radis_card_title { font-size: 1.15rem; font-weight: 700; line-height: 1.3; overflow-wrap: anywhere; margin: .25rem 0; }
+    .radis_card_meta { font-size: .88rem; line-height: 1.45; overflow-wrap: anywhere; }
+    .radis_card_metric { display: flex; align-items: center; justify-content: space-between; gap: .5rem; padding: .65rem .7rem; margin: .65rem 0 .35rem; border: 1px solid rgba(128,128,128,.25); border-radius: .5rem; }
+    .radis_card_metric strong { font-size: 1.1rem; text-align: right; overflow-wrap: anywhere; }
+    .radis_card_progress { height: .45rem; border-radius: .3rem; background: rgba(128,128,128,.22); overflow: hidden; }
+    .radis_card_progress > div { height: 100%; background: #198754; }
+    .radis_touch { display: block; width: 100%; min-height: 44px; white-space: normal; }
+    .badge { white-space: normal; text-align: right; overflow-wrap: anywhere; max-width: 55%; }
+}
+@media (max-width: 767.98px) {
+    .radis_dispatch_cards.o_kanban_ungrouped .o_kanban_record { width: 100%; min-width: 0; max-width: 100%; margin-inline: 0; }
+    .radis_dispatch_mobile_form {
+        .o_statusbar_buttons .btn, .modal-footer .btn, footer .btn { min-height: 44px; white-space: normal; }
+        .o_form_sheet { padding-inline: .75rem; }
+        .o_input { min-height: 40px; }
+    }
+}
