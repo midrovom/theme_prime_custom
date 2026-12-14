@@ -30,7 +30,7 @@ def snapshot(response, company):
     grouped=defaultdict(list); seen=set(); heads={}
     for r in rows:
         if not isinstance(r,dict): raise ValueError('Fila inválida')
-        if code(r.get('empresa'),'empresa')!=company: raise ValueError('Empresa de respuesta no coincide con company_registry')
+        # The configured request company is authoritative; ignore the ERP row's empresa.
         kind=code(r.get('tipo_documento'),'tipo_documento')
         if kind!='FA' or r.get('bodega_destino') not in ('',None):
             raise ValueError('Primera fase admite exclusivamente facturas FA')

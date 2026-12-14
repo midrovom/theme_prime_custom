@@ -17,8 +17,15 @@ class PendingContract(unittest.TestCase):
     def test_failure(self):
         for changes in (dict(success=False),dict(carga_completa=False),dict(total_registros=2),dict(data=None)):
             with self.subTest(changes=changes),self.assertRaises(ValueError): p.snapshot(dict(self.response(self.row),**changes),'2')
-    def test_company(self):
-        with self.assertRaises(ValueError): p.snapshot(self.response(dict(self.row,empresa='3')),'2')
+    def test_company_response_ignored(self):
+        for value in ('TRANSCASH','3',2,None,''):
+            with self.subTest(value=value):
+                row=next(iter(p.snapshot(self.response(dict(self.row,empresa=value)),'2').values()))[0]
+                self.assertEqual(row['empresa'],'2')
+    def test_company_response_missing(self):
+        r=dict(self.row); r.pop('empresa')
+        row=next(iter(p.snapshot(self.response(r),'2').values()))[0]
+        self.assertEqual(row['empresa'],'2')
     def test_duplicate(self):
         with self.assertRaises(ValueError): p.snapshot(self.response(self.row,self.row),'2')
     def test_header_mismatch(self):

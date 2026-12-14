@@ -1,4 +1,4 @@
-# R1.4.1 — primera etapa de sincronización de pendientes
+# R1.4.2 — primera etapa de sincronización de pendientes
 
 Actualiza únicamente `radis_warehouse_dispatch` sobre R1.3.1. Los demás módulos permanecen intactos. No requiere paquetes nuevos. No se ha instalado en una instancia Odoo 18 en esta revisión.
 
@@ -11,7 +11,7 @@ Actualiza únicamente `radis_warehouse_dispatch` sobre R1.3.1. Los demás módul
 
 ## Contrato exacto
 
-`{"success":true,"carga_completa":true,"total_registros":N,"data":[...]}`. Las filas deben incluir `empresa` como cadena igual al código `company_registry` (si SQL aún devuelve el literal TRANSCASH, sustituirlo por el código real, por ejemplo `2`), `tipo_documento: "FA"`, `documento_id`, `numero_documento`, `fecha` ISO YYYY-MM-DD, `bodega`, `bodega_destino` vacía, `linea_id`, `sku`, `cantidad_documento`, `cantidad_despachada`, `cantidad_pendiente` positivas para lo pendiente. `requiere_serie` admite booleano o null; null no se considera falso. Se conservan los demás campos PHP. Códigos como cadenas, sin perder ceros. El saldo debe corresponder a la fórmula SQL acordada. Una carga exitosa sin pendientes debe tener `total_registros:0,data:[]`. No se acepta un error o respuesta incompleta como carga vacía. No se admite TR hasta conocer el contrato del ERP.
+`{"success":true,"carga_completa":true,"total_registros":N,"data":[...]}`. El campo `empresa` de cada fila es opcional y se ignora; Odoo identifica la compañía exclusivamente por la configuración que realizó la consulta y normaliza internamente el código al `company_registry` solicitado. Las filas deben incluir `tipo_documento: "FA"`, `documento_id`, `numero_documento`, `fecha` ISO YYYY-MM-DD, `bodega`, `bodega_destino` vacía, `linea_id`, `sku`, `cantidad_documento`, `cantidad_despachada`, `cantidad_pendiente` positivas para lo pendiente. `requiere_serie` admite booleano o null; null no se considera falso. Se conservan los demás campos PHP. Códigos como cadenas, sin perder ceros. El saldo debe corresponder a la fórmula SQL acordada. Una carga exitosa sin pendientes debe tener `total_registros:0,data:[]`. No se acepta un error o respuesta incompleta como carga vacía. No se admite TR hasta conocer el contrato del ERP.
 
 ## Comportamiento
 
@@ -20,3 +20,7 @@ Actualiza únicamente `radis_warehouse_dispatch` sobre R1.3.1. Los demás módul
 - El borrador de preparación usa datos locales. Para crear una orden debe pasar la validación existente de cliente, SKU, unidad, saldo y serie; en modo origen Despachos también código de destino logístico. Las unidades vacías se buscan en las UoM estándar conocidas del producto Odoo; otras unidades requieren homologación. La copia conserva 4 decimales; el flujo operativo R1.3.1 sigue con 3 decimales para medidas y cantidades enteras para unidades discretas: un dato de mayor precisión no se redondea al planificar, se rechaza hasta actualizar la precisión integral.
 - Publicación, escaneo, preparación activa y confirmación conservan las verificaciones ERP en tiempo real de R1.3.1. No se habilitan con este GET; aún falta implementar el detalle puntual/validación, series, secuenciales, confirmación, etc. La copia local nunca sustituye la validación definitiva. No activar `Habilitar operación ERP` hasta completar esos servicios.
 - Si existían despachos antiguos con un código ERP diferente de `company_registry`, conciliar antes de continuar: el control de identidad de la conexión bloquea discrepancias. Probar en una base de pruebas antes de instalar en producción.
+
+## R1.4.2
+
+Se elimina la comparación del campo `empresa` de la respuesta con `company_registry`. El parámetro de salida y los controles de compañía/bodega de Odoo permanecen intactos. El ERP debe devolver solamente los datos de la empresa solicitada; la respuesta no se verifica por su etiqueta de empresa.
