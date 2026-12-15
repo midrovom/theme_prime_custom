@@ -131,7 +131,7 @@ class VisualPick extends Component {
     }
     get matches(){return (this.state.data?.locations||[]).filter(l=>l.match);}
     get selected(){return this.matches.find(l=>l.id===this.state.selected);}
-    get gridStyle(){const loc=this.state.data?.locations||[];const cols=Math.max(1,...loc.map(l=>l.x+l.w-1));const rows=Math.max(1,...loc.map(l=>l.y+l.h-1));return `grid-template-columns:repeat(${cols},minmax(68px,1fr));grid-template-rows:repeat(${rows},minmax(60px,auto));min-width:${cols*68}px`;}
+    get gridStyle(){const loc=this.state.data?.locations||[];const cols=Math.max(1,...loc.map(l=>l.x+l.w-1));const rows=Math.max(1,...loc.map(l=>l.y+l.h-1));return `grid-template-columns:repeat(${cols},minmax(68px,1fr));grid-template-rows:repeat(${rows},minmax(50px,auto));min-width:${cols*68}px`;}
     cellStyle(l){return `grid-column:${l.x}/span ${l.w};grid-row:${l.y}/span ${l.h}`;}
     select(l){if(l.match)this.state.selected=l.id;}
     async startPicking(){

@@ -1,6 +1,6 @@
 """Visual responsibility management and task-specific collection map."""
 from collections import defaultdict
-from .packaging_logic import suggestion
+from .packaging_logic import suggestion, target_parts, target_summary
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 from .config import OP, SUP, ADM, require
@@ -206,6 +206,20 @@ class VisualTask(models.Model):
     _inherit = 'radis.pick.task'
 
     visual_sector_path = fields.Char(related='sector_id.full_code', string='Ruta física', readonly=True)
+    assigned_packaging = fields.Char('Asignado en embalajes', compute='_compute_task_packaging')
+    remaining_packaging = fields.Char('Por recoger en embalajes', compute='_compute_task_packaging')
+
+    @api.depends('assigned', 'remaining', 'requires_serial', 'unit', 'order_line_id')
+    def _compute_task_packaging(self):
+        for t in self:
+            t.assigned_packaging = t.remaining_packaging = False
+            if not t.order_line_id or t.requires_serial:
+                continue
+            factors = t.order_line_id.sudo()._packaging_factors()
+            unit = 'm²' if t.unit == 'm2' else 'unidad ERP'
+            t.assigned_packaging = target_summary(t.assigned, factors, unit)
+            t.remaining_packaging = target_summary(t.remaining, factors, unit)
+
 
     def _visual_read_guard(self):
         self.ensure_one(); require(self.env, OP); self.check_access('read'); self.control_id._dispatch_check()
@@ -225,13 +239,17 @@ class VisualTask(models.Model):
         matches = self.location_ids
         locations = self.env['radis.warehouse.node'].search([('parent_id', '=', sector.id), ('level', '=', 'location')]) if sector else self.env['radis.warehouse.node']
         unit_labels = dict(self._fields['unit']._description_selection(self.env))
+        factors = self.order_line_id.sudo()._packaging_factors() if not self.requires_serial else (0,0,0)
+        base_unit = 'm²' if self.unit == 'm2' else 'unidad ERP'
         return {'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
                 'document': self.document_number, 'warehouse': self.control_id.display_name,
                 'root': sector.physical_root_id.name if sector else self.control_id.physical_root_id.name,
                 'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',
                 'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
                 'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
-                'packaging_hint': suggestion(self.remaining, self.order_line_id.sudo()._packaging_factors(), 'm²' if self.unit == 'm2' else unit_labels.get(self.unit, self.unit)) if not self.requires_serial else '',
+                'packaging_hint': suggestion(self.remaining, factors, base_unit) if not self.requires_serial else '',
+                'packaging_parts': target_parts(self.remaining, factors, base_unit) if not self.requires_serial else [],
+                'base_unit': base_unit,
                 'can_manage': self.env.user.has_group(SUP),
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),

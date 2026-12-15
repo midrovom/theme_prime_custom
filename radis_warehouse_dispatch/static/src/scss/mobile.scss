@@ -90,3 +90,14 @@
         grid-column: 1;
     }
 }
+
+
+.radis_queue_packaging { font-size: .84rem; font-weight: 600; overflow-wrap: anywhere; color: #24543e; padding: .35rem .45rem; background: #edf5f1; border-radius: .4rem; margin-bottom: .35rem; }
+.radis_task_detail .radis_task_packaging { color: #24543e; font-weight: 600; overflow-wrap: anywhere; }
+.radis_pick_register {
+    .radis_pick_target { display: flex; flex-direction: column; gap: 4px; background: #edf5f1; color: #193b2e; border-radius: 8px; padding: 10px; margin: 5px 0 10px; }
+    .radis_pick_target_values { font-weight: 700; font-size: 1.05rem; overflow-wrap: anywhere; }
+    .radis_pick_input input { min-height: 44px; font-size: 1.2rem; padding-inline: .5rem; border: 1px solid #a9b7b1; border-radius: 6px; }
+    .radis_pick_submit { min-height: 44px; }
+    .o_inner_group { margin-bottom: .5rem; }
+}

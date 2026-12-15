@@ -6,6 +6,7 @@ from ..models.config import SUP
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
+from ..models.packaging_logic import decompose, target_summary, display_number
 
 
 class PendingPlan(models.TransientModel):
@@ -60,11 +61,28 @@ class PickOperation(models.TransientModel):
     pack_extra=fields.Float('Cantidad suelta (unidad ERP)',digits=(18,6))
     pack_total=fields.Float('Total equivalente (unidad ERP)',compute='_pack_preview',digits=(18,6))
     pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
+    pack_target=fields.Char('Objetivo pendiente',compute='_pack_preview')
+    pack_factors_text=fields.Char('Equivalencias disponibles',compute='_pack_preview')
+    pack_after=fields.Float('Saldo después de registrar',compute='_pack_preview',digits=(18,6))
 
-    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial')
+    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial','mode','remaining')
     def _pack_preview(self):
         for w in self:
             packaging.preview(w,w)
+            w.pack_target = False
+            w.pack_factors_text = False
+            w.pack_after = 0
+            if w.mode == 'pick' and not w.requires_serial:
+                factors = (w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor)
+                unit = 'm²' if w.unit == 'm2' else 'unidad ERP'
+                w.pack_target = target_summary(w.remaining, factors, unit)
+                w.pack_factors_text = ' · '.join('%s: %s' % (label, display_number(f)+' '+unit if f>0 else 'sin factor')
+                    for label,f in zip(('Por pallet','Por caja','Por placa'),factors))
+                w.pack_after = round(w.remaining-w.pack_total,6)
+                if not w.pack_error and w.pack_total > w.remaining:
+                    w.pack_error = _('La cantidad supera lo pendiente de esta tarea. Reduzca los embalajes o la cantidad suelta.')
+                elif not w.pack_error and w.pack_total <= 0:
+                    w.pack_error = _('Ingrese una cantidad mayor a cero.')
 
     @api.model_create_multi
     def create(self,vals_list):
@@ -75,7 +93,11 @@ class PickOperation(models.TransientModel):
                 vals.update(packaging.factor_values(rec.sudo().order_line_id))
                 if not rec.requires_serial:
                     vals.setdefault('quantity_mode','packages')
-                    if vals.get('quantity') and not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
+                    if vals.get('mode') == 'pick' and vals['quantity_mode'] == 'packages' and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
+                        # Prefill only the outstanding quantity of this task, not the document total.
+                        counts = decompose(vals.get('quantity') or rec.remaining, (vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor']))
+                        vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'),map(float,counts))))
+                    elif vals.get('quantity') and not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
                         vals.setdefault('pack_extra',vals['quantity'])
         return super().create(vals_list)
 
@@ -83,7 +105,11 @@ class PickOperation(models.TransientModel):
     reason=fields.Text('Motivo')
     retry_sectors=fields.Boolean('Reconsiderar sectores descartados (supervisor)')
 
-    def _open(self): return open_wizard(self)
+    def _open(self):
+        action = open_wizard(self)
+        if self.mode == 'pick':
+            action['name'] = _('Registrar recogida')
+        return action
 
     def action_apply(self):
         self.ensure_one(); self.check_access('read'); t=self.task_id

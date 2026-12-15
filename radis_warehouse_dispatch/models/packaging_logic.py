@@ -87,3 +87,30 @@ def readable_packaging(quantity, factors, unit='unidad ERP'):
         return suggestion(quantity, factors, unit) or '0'
     except ValueError:
         return 'Cantidad no válida'
+
+
+def display_number(value):
+    return format(number(value).normalize(), 'f')
+
+
+def target_parts(quantity, factors, unit='unidad ERP'):
+    """Explicit counts for the actual remaining amount, including zero/missing factors.
+    Counts are a mathematical suggestion, not physical inventory. JSON-safe values.
+    """
+    coefficients = tuple(factor(f) for f in factors)
+    p, b, l, loose = decompose(quantity, coefficients)
+    return [
+        {'key': key, 'label': label, 'value': str(count) if f else '—',
+         'available': bool(f), 'factor': display_number(f) if f else ''}
+        for key, label, count, f in zip(('pallet', 'box', 'plate'),
+            ('Pallets', 'Cajas', 'Placas'), (p,b,l), coefficients)
+    ] + [{'key':'loose','label':unit+' suelta' if unit != 'm²' else 'm² sueltos',
+          'value':display_number(loose),'available':True,'factor':''}]
+
+
+def target_summary(quantity, factors, unit='unidad ERP'):
+    try:
+        return ' · '.join('%s: %s' % (part['label'], part['value'] if part['available'] else 'sin factor')
+                          for part in target_parts(quantity, factors, unit))
+    except ValueError:
+        return 'Cantidad o equivalencia inválida'

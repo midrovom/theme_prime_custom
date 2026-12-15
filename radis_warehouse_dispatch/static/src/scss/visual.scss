@@ -42,3 +42,48 @@
 .radis_visual_footer {display:flex;flex-direction:column;gap:8px;padding-bottom:14px;}
 .radis_visual_footer button {width:100%;}
 @media(max-width:650px){.radis_visual_pick,.radis_resp_panel{padding:10px;}.radis_visual_kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.radis_visual_product img{width:56px;height:56px;}.radis_resp_users{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));}}
+
+
+// R1.13: compact collection workstation. Only the task map is affected.
+.radis_pick_compact {
+    max-width: 1280px; padding: 10px 12px 0;
+    .radis_visual_header { gap: 6px; margin-bottom: 6px; }
+    .radis_visual_header h2 { font-size: 1.15rem; margin: 0; }
+    .radis_pick_layout { display: grid; grid-template-columns: minmax(0,1fr); gap: 10px; }
+    .radis_pick_context, .radis_pick_mapcol { min-width: 0; display: flex; flex-direction: column; gap: 8px; }
+    .radis_visual_product { padding: 8px; gap: 8px; align-items: flex-start; }
+    .radis_visual_product img { width: 52px; height: 52px; flex: none; }
+    .radis_visual_product > div { min-width: 0; }
+    .radis_visual_product h3 { font-size: 1rem; line-height: 1.2; margin: 2px 0; overflow-wrap: anywhere; }
+    .radis_pick_summary { padding: 9px; background: #edf5f1; color: #193b2e; border-radius: 8px; }
+    .radis_pick_balance { display: flex; gap: 8px; align-items: baseline; justify-content: space-between; flex-wrap: wrap; }
+    .radis_pick_balance strong { font-size: 1.5rem; line-height: 1.15; }
+    .radis_pick_equivalents { display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); gap: 5px; margin: 6px 0 3px; }
+    .radis_pick_equivalent { display: flex; flex-direction: column; align-items: center; text-align: center; padding: 5px 2px; border-radius: 6px; background: #fff; color: #23453a; min-width: 0; overflow-wrap: anywhere; }
+    .radis_pick_equivalent span { font-size: .78rem; font-weight: 600; }
+    .radis_pick_equivalent strong { font-size: 1.35rem; line-height: 1.15; }
+    .radis_pick_equivalent.no_factor { color: #606b68; background: #e4e9e7; }
+    .radis_pick_equivalent small, .radis_pick_note { font-size: .75rem; line-height: 1.15; }
+    .radis_visual_route { margin: 0; padding: 8px; }
+    .radis_visual_path { margin: 3px 0; gap: 4px; }
+    .radis_visual_path span { padding: 3px 5px; }
+    .radis_visual_route p { margin: 3px 0 0; }
+    .radis_visual_map, .radis_visual_locations { margin: 0; }
+    .radis_visual_map h3 { font-size: 1rem; margin: 0; }
+    .radis_visual_legend { margin: 4px 0; gap: 8px; font-size: .8rem; }
+    .radis_visual_grid_scroll { padding: 4px; max-height: 48vh; }
+    .radis_visual_cell { min-height: 48px; padding: 3px; gap: 1px; }
+    .radis_visual_staging { padding: 7px; margin: 0; }
+    .radis_pick_schedule { font-size: .8rem; }
+    .radis_pick_footer { position: sticky; bottom: 0; z-index: 2; display: flex; flex-direction: column; gap: 4px; background: var(--body-bg,#fff); border-top: 1px solid #b9c8c0; padding: 7px 0 8px; margin-top: 8px; }
+    .radis_pick_footer .btn { min-height: 48px; }
+    .radis_pick_selected { font-size: .9rem; overflow-wrap: anywhere; }
+    @media (min-width: 800px) {
+        .radis_pick_layout { grid-template-columns: minmax(260px, 0.85fr) minmax(0,1.15fr); align-items: start; }
+        .radis_pick_footer { flex-direction: row; align-items: center; justify-content: space-between; }
+        .radis_pick_footer .btn { width: auto; min-width: 210px; }
+    }
+    @media (max-width: 420px) {
+        .radis_pick_equivalents { grid-template-columns: repeat(2,minmax(0,1fr)); }
+    }
+}
