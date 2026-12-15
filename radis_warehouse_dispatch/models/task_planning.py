@@ -80,8 +80,11 @@ class TaskPlanning(models.Model):
             day=t.scheduled_start
             t.queue_label=('Aplazada' if t.deferred else 'Terminada' if t.remaining<=0 else 'Atrasada' if day and day<today else 'Futura · se puede adelantar' if day and day>today else 'Hoy')
 
+    # Kanban header object buttons pass a list of selected IDs, even if empty.
+    # Model-level RPC calls from the visual picker and server menu omit it.
+    # Ignore these IDs: the queue always belongs to the current user/company.
     @api.model
-    def action_my_pending(self):
+    def action_my_pending(self, record_ids=None):
         require(self.env,OP)
         return {'type':'ir.actions.act_window','name':'Mis pendientes de preparación','res_model':self._name,
                 'domain':[('company_id','=',self.env.company.id),('user_id','=',self.env.uid),('order_state','=','active')],
@@ -101,13 +104,13 @@ class TaskPlanning(models.Model):
         return action
 
     @api.model
-    def action_my_late(self): return self._my_schedule_action('late')
+    def action_my_late(self, record_ids=None): return self._my_schedule_action('late')
     @api.model
-    def action_my_today(self): return self._my_schedule_action('today')
+    def action_my_today(self, record_ids=None): return self._my_schedule_action('today')
     @api.model
-    def action_my_future(self): return self._my_schedule_action('future')
+    def action_my_future(self, record_ids=None): return self._my_schedule_action('future')
     @api.model
-    def action_my_deferred(self): return self._my_schedule_action('deferred')
+    def action_my_deferred(self, record_ids=None): return self._my_schedule_action('deferred')
 
     @api.model
     def action_next_my_task(self):
