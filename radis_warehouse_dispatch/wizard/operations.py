@@ -9,7 +9,11 @@ from ..models import logic
 
 
 def open_wizard(record):
-    return {'type':'ir.actions.act_window','res_model':record._name,'res_id':record.id,'view_mode':'form','target':'new'}
+    # Direct OWL/ORM calls bypass the web call_button action normalizer.
+    # Odoo's action service requires an explicit views array in that case.
+    return {'type': 'ir.actions.act_window', 'name': record._description,
+            'res_model': record._name, 'res_id': record.id,
+            'view_mode': 'form', 'views': [[False, 'form']], 'target': 'new'}
 
 
 class PendingWizard(models.TransientModel):
