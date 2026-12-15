@@ -34,6 +34,10 @@ class PendingContract(unittest.TestCase):
         row=next(iter(p.snapshot(self.response(self.row),'2').values()))[0]
         self.assertEqual(row['sku'],'0001');self.assertEqual(row['codigo_cliente'],'00036');self.assertEqual(row['cantidad_pendiente'],8.0234)
         self.assertIsNone(row['requiere_serie'])
+    def test_six_decimals(self):
+        r=dict(self.row,cantidad_documento=10.123456,cantidad_despachada=2.1,cantidad_pendiente=8.023456)
+        self.assertEqual(next(iter(p.snapshot(self.response(r),'2').values()))[0]['cantidad_pendiente'],8.023456)
+        with self.assertRaises(ValueError): p.quantity(0.0000001)
     def test_invalid_quantities(self):
         for v in (0,-1,True,'NaN',8.02345,8):
             with self.subTest(v=v),self.assertRaises(ValueError): p.snapshot(self.response(dict(self.row,cantidad_pendiente=v)),'2')

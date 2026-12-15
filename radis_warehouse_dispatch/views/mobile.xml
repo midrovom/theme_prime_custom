@@ -2,7 +2,7 @@
  <record id="view_pick_order_kanban" model="ir.ui.view">
   <field name="name">radis.pick.order.kanban</field><field name="model">radis.pick.order</field><field name="arch" type="xml">
    <kanban class="radis_dispatch_cards" create="0" delete="0" quick_create="0" records_draggable="0" groups_draggable="0" group_create="0" group_edit="0" group_delete="0">
-    <field name="exception_count"/><field name="priority"/>
+    <field name="exception_count"/><field name="priority"/><field name="deferred_count"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="name"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title"><field name="document_number"/></div><div class="fw-semibold text-break"><field name="customer"/></div>
@@ -10,7 +10,7 @@
      <div class="radis_card_metric"><span>Avance de preparación</span><strong><field name="progress"/> %</strong></div>
      <div class="radis_card_progress"><div t-att-style="'width:' + (record.progress.raw_value || 0) + '%'"/></div>
      <div class="d-flex flex-wrap justify-content-between gap-2 mt-2"><span><field name="task_count"/> tareas</span><span t-if="record.exception_count.raw_value" class="text-warning fw-semibold"><field name="exception_count"/> sin asignar</span></div>
-     <a type="open" role="button" string="Abrir planificación" class="btn btn-outline-primary radis_touch mt-2">Abrir planificación</a>
+     <div t-if="record.deferred_count.raw_value" class="text-warning"><field name="deferred_count"/> tareas para próximo envío</div><a type="open" role="button" string="Abrir planificación" class="btn btn-outline-primary radis_touch mt-2">Abrir planificación</a>
     </t></templates>
    </kanban>
   </field>
@@ -18,7 +18,7 @@
  <record id="view_pick_task_kanban" model="ir.ui.view">
   <field name="name">radis.pick.task.kanban</field><field name="model">radis.pick.task</field><field name="arch" type="xml">
    <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" groups_draggable="0" group_create="0" group_edit="0" group_delete="0">
-    <field name="can_operate"/><field name="requires_serial"/>
+    <field name="can_operate"/><field name="requires_serial"/><field name="deferred"/><field name="order_state"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="sku"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title text-break"><field name="product_id"/></div>
@@ -28,8 +28,8 @@
      <div class="radis_card_metric"><span>Por preparar · <field name="unit"/></span><strong><field name="remaining"/></strong></div>
      <div class="d-flex flex-wrap justify-content-between gap-2"><span>Asignado: <field name="assigned"/></span><span>Preparado: <field name="picked"/></span></div>
      <div t-if="record.requires_serial.raw_value" class="small fw-semibold text-warning mt-1">Requiere escaneo de serie</div>
-     <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Ir a ubicación / preparar" class="btn btn-primary radis_touch mt-2">Ir a ubicación / preparar</button><button name="action_shortage" type="object" string="Reportar faltante" class="btn btn-outline-secondary radis_touch mt-1">Reportar faltante</button></t>
-     <button t-if="!record.can_operate.raw_value" name="action_visual_pick" type="object" class="btn btn-outline-secondary radis_touch mt-2">Ver mapa de recogida</button>
+     <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Ir a ubicación / preparar" class="btn btn-primary radis_touch mt-2">Ir a ubicación / preparar</button><button name="action_shortage" type="object" string="Reportar faltante" class="btn btn-outline-secondary radis_touch mt-1">Reportar faltante</button><button name="action_defer" type="object" class="btn btn-outline-warning radis_touch mt-1">Dejar para próximo envío</button></t>
+     <div t-if="record.deferred.raw_value" class="alert alert-warning py-2 mt-2">Saldo para próximo envío</div><button t-if="record.deferred.raw_value &amp;&amp; record.order_state.raw_value === 'active'" name="action_resume" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-outline-primary radis_touch mt-2">Reactivar saldo</button><button t-if="!record.can_operate.raw_value" name="action_visual_pick" type="object" class="btn btn-outline-secondary radis_touch mt-2">Ver mapa de recogida</button>
      <a type="open" role="button" string="Ver tarea y ubicaciones" class="btn btn-outline-primary radis_touch mt-2">Ver tarea y ubicaciones</a>
     </t></templates>
    </kanban>

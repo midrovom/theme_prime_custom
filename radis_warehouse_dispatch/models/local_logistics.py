@@ -44,7 +44,7 @@ class DispatchDirectLogistics(models.Model):
                 for line in d.line_ids:
                     unit = line.unit or 'unidad'
                     sums[unit] = sums.get(unit, 0) + line[field]
-                return ' · '.join('%s %s' % (format(n, '.3f').rstrip('0').rstrip('.'), u)
+                return ' · '.join('%s %s' % (format(n, '.6f').rstrip('0').rstrip('.'), u)
                                   for u, n in sorted(sums.items()) if n) or '0'
             d.picked_summary = summary('picked')
             d.pending_summary = summary('pending')
@@ -336,6 +336,8 @@ class DirectOperationalGuide(models.Model):
 
 class OperationalLineProduct(models.Model):
     _inherit = 'transcash.guia.linea'
+    # Preserve the exact dispatch quantity when publishing the operational guide.
+    cantidad = fields.Float(digits=(18,6))
     product_id = fields.Many2one('product.product', string='Producto Odoo', ondelete='restrict', index=True,
         readonly=True, groups='base.group_user')
     radis_dispatch_line_id = fields.Many2one('radis.dispatch.line', string='Renglón de despacho', ondelete='restrict',

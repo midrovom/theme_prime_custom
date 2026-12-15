@@ -32,8 +32,10 @@ class LocalContractTests(unittest.TestCase):
         self.assertEqual(info['cliente']['destino_codigo'],'GYE')
     def test_precision(self):
         self.assertEqual(logic.quantity('2.123','m2'),2.123)
-        with self.assertRaises(ValueError): logic.quantity('2.1234','m2')
-        with self.assertRaises(ValueError): logic.quantity('1.5','unidad')
+        self.assertEqual(logic.quantity('2.123456','m2'),2.123456)
+        with self.assertRaises(ValueError): logic.quantity('2.1234567','m2')
+        self.assertEqual(logic.quantity('1.5','unidad'),1.5)
+        with self.assertRaises(ValueError): logic.quantity('1.5','unidad',serial=True)
     def test_serial_measured_rejected(self):
         d=deepcopy(self.detail);d['productos'][0]['requiere_serie']=True
         with self.assertRaises(ValueError): logic.invoice(d,'TC','ABS','F')

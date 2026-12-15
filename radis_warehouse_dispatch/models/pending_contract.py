@@ -14,7 +14,7 @@ def quantity(value):
     if isinstance(value, bool): raise ValueError('Cantidad inválida')
     try:
         n=Decimal(str(value))
-        if not n.is_finite() or n<0 or n!=n.quantize(Decimal('0.0001')) or n>2147483647:
+        if not n.is_finite() or n<0 or n!=n.quantize(Decimal('0.000001')) or n>2147483647:
             raise ValueError('Cantidad fuera de rango o precisión')
         return n
     except (InvalidOperation, TypeError):

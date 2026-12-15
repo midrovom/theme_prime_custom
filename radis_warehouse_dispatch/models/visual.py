@@ -157,10 +157,14 @@ class VisualNode(models.Model):
                 unresolved += 1; continue
             pair, qty, retained = transfer
             former = t.user_id.sudo().name
-            t.sudo().write({'assigned': retained})
+            was_deferred = t.deferred
+            t.sudo().write({'assigned': retained, 'deferred':False})
             if t.picked and not t.remaining and not t.completed_at:
                 t.sudo().write({'completed_at': fields.Datetime.now(), 'consolidated_at': fields.Datetime.now() if t.consolidated == t.assigned else False})
             new = o._make_task(line, qty, pair, t.excluded_sector_ids.ids)
+            if was_deferred:
+                new.write({'deferred':True,'deferred_reason':t.deferred_reason})
+                new._event('deferred',qty,reason=t.deferred_reason)
             t._event('transfer', qty, reason='Cambio de responsable en el mismo sector: %s → tarea %s' % (former, new.id))
             moved += 1
         return {'updated': len(sectors), 'moved': moved, 'unresolved': unresolved}
@@ -195,7 +199,7 @@ class VisualTask(models.Model):
                 'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',
                 'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
                 'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
-                'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
+                'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
                 'locations': [{'id': n.id, 'code': n.code, 'name': n.name, 'path': n.full_code, 'note': n.note,
                                'x': n.grid_x, 'y': n.grid_y, 'w': n.grid_w, 'h': n.grid_h, 'match': n in matches} for n in locations]}
@@ -203,6 +207,7 @@ class VisualTask(models.Model):
     def action_pick_at(self, location_id):
         self._visual_read_guard()
         self._guard()
+        self._check_not_deferred()
         if self.remaining <= 0 or type(location_id) is not int or location_id not in self.location_ids.ids:
             raise UserError(_('Seleccione una ubicación válida y una tarea con saldo pendiente.'))
         return self.env['radis.pick.operation'].create({'task_id': self.id, 'mode': 'pick', 'location_id': location_id})._open()

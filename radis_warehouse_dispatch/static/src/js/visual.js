@@ -141,6 +141,13 @@ class VisualPick extends Component {
         catch(e){this.notification.add(e.data?.message||e.message||'No se pudo iniciar la preparación.',{type:'danger'});}
         finally{this.state.busy=false;}
     }
+    async deferBalance(){
+        if (!this.state.data?.can_pick || this.state.busy) return;
+        this.state.busy=true;
+        try {const a=await this.orm.call('radis.pick.task','action_defer',[[this.taskId]]);this.state.busy=false;await this.action.doAction(a,{onClose:()=>this.reload()});}
+        catch(e){this.notification.add(e.data?.message||e.message||'No se pudo dejar pendiente.',{type:'danger'});}
+        finally{this.state.busy=false;}
+    }
     async openTask(){await this.action.doAction({type:'ir.actions.act_window',res_model:'radis.pick.task',res_id:this.taskId,views:[[false,'form']],target:'current'});}
 }
 registry.category('actions').add('radis_dispatch_visual_pick',VisualPick);

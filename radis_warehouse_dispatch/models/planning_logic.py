@@ -29,8 +29,8 @@ def check_quantities(assigned, picked, consolidated, released):
 def responsibility_transfer(sector_id, former_user, assigned, picked, consolidated, released, candidates, load):
     """Keep historical quantities on the old task; move only its unprepared balance within the same sector."""
     check_quantities(assigned, picked, consolidated, released)
-    qty = round(remaining(assigned, picked), 3)
+    qty = round(remaining(assigned, picked),6)
     pair = choose([p for p in candidates if p[0] == sector_id and p[1] != former_user], load)
     if qty <= 0 or pair is None:
         return None
-    return pair, qty, round(picked, 3)
+    return pair, qty, round(picked,6)

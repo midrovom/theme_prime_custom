@@ -8,8 +8,8 @@ from .dispatch import validated, ACTIVE
 from . import logic, planning_logic as pl
 
 
-def amount(n, unit):
-    return validated(logic.quantity, n, unit)
+def amount(n, unit, serial=False):
+    return validated(logic.quantity, n, unit, serial)
 
 
 def company_lock(env, company):
@@ -64,12 +64,13 @@ class PickOrder(models.Model):
     complete_lines = fields.Integer('Líneas preparadas',compute='_progress',store=True)
     task_count = fields.Integer('Tareas',compute='_progress',store=True)
     exception_count = fields.Integer('Sin asignar',compute='_progress',store=True)
+    deferred_count = fields.Integer('Tareas para próximo envío',compute='_progress',store=True)
 
     def init(self):
         self.env.cr.execute('CREATE TABLE IF NOT EXISTS radis_pick_company_mutex (company_id INTEGER PRIMARY KEY, version BIGINT NOT NULL)')
         self.env.cr.execute("CREATE UNIQUE INDEX IF NOT EXISTS radis_pick_order_active_uq ON radis_pick_order(company_id,control_id,document_id) WHERE state IN ('draft','active')")
 
-    @api.depends('line_ids.planned','task_ids.assigned','task_ids.picked','task_ids.user_id')
+    @api.depends('line_ids.planned','task_ids.assigned','task_ids.picked','task_ids.user_id','task_ids.deferred','task_ids.consolidated','task_ids.released')
     def _progress(self):
         for o in self:
             lines = o.line_ids.filtered(lambda l:l.planned>0)
@@ -77,7 +78,8 @@ class PickOrder(models.Model):
             o.progress = 100 * sum(ratios) / len(ratios) if ratios else 0
             o.complete_lines = sum(x >= 1-1e-9 for x in ratios)
             o.task_count = len(o.task_ids.filtered(lambda t:t.assigned>0))
-            o.exception_count = len(o.task_ids.filtered(lambda t:not t.user_id and t.assigned>t.picked))
+            o.exception_count = len(o.task_ids.filtered(lambda t:not t.user_id and t.assigned>t.picked and not t.deferred))
+            o.deferred_count = len(o.task_ids.filtered(lambda t:t.deferred and t.assigned>t.picked))
 
     def _guard(self):
         self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.control_id._dispatch_check()
@@ -132,7 +134,7 @@ class PickOrder(models.Model):
     def _load(self):
         load=defaultdict(int)
         for t in self.env['radis.pick.task'].sudo().search([('company_id','=',self.company_id.id),('order_id.state','=','active'),('user_id','!=',False)]):
-            if t.picked < t.assigned: load[t.user_id.id]+=1
+            if t.picked < t.assigned and not t.deferred: load[t.user_id.id]+=1
         return load
 
     def _make_task(self,line,qty,pair,excluded=()):
@@ -156,7 +158,7 @@ class PickOrder(models.Model):
         if not any(l.planned for l in self.line_ids): raise UserError(_('Planifique al menos una cantidad positiva.'))
         load=self._load()
         for l in self.line_ids:
-            n=amount(l.planned,l.unit)
+            n=amount(l.planned,l.unit,l.requires_serial)
             if not n: continue
             latest=by.get(l.line_key,{})
             if latest.get('sku')!=l.sku or latest.get('unidad')!=l.unit or latest.get('requiere_serie')!=l.requires_serial or n>latest.get('cantidad_pendiente',0): raise UserError(_('Cambió el saldo o identidad de %s.') % l.sku)
@@ -179,7 +181,7 @@ class PickOrder(models.Model):
         if d.state not in ('preparing','ready','confirmed'): raise UserError(_('Espere la resolución de la salida actual antes de registrar más preparación.'))
         # Ready is still local, hence its release counts toward pending ERP.
         ready_qty=sum(r.quantity for r in self.env['radis.pick.release'].sudo().search([('dispatch_id','=',d.id),('task_id.order_line_id','=',line.id),('restored','=',False)])) if d.state=='ready' else 0
-        outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,3)
+        outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,6)
         if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo de la última sincronización insuficiente para la preparación acumulada de %s.')%line.sku)
 
     def action_release(self):
@@ -187,7 +189,7 @@ class PickOrder(models.Model):
         if self.state!='active': raise UserError(_('Orden no activa.'))
         previous=self.current_dispatch_id
         if previous.state not in ('preparing','confirmed'): raise UserError(_('Existe una salida pendiente de resolución.'))
-        allocations=[(t,round(t.consolidated-t.released,3)) for t in self.task_ids if round(t.consolidated-t.released,3)>0]
+        allocations=[(t,round(t.consolidated-t.released,6)) for t in self.task_ids if round(t.consolidated-t.released,6)>0]
         if not allocations: raise UserError(_('No hay mercadería consolidada disponible.'))
         if previous.state=='confirmed':
             d=self.env['radis.dispatch']._start(self.control_id,self.document_id)
@@ -200,7 +202,7 @@ class PickOrder(models.Model):
         for t,q in allocations:
             l=lines.get(t.order_line_id.line_key)
             if not l or l.product_id!=t.product_id or l.unit!=t.unit or l.requires_serial!=t.requires_serial: raise UserError(_('La línea de salida ya no coincide con la preparación.'))
-            totals[l.id]=round(totals[l.id]+q,3)
+            totals[l.id]=round(totals[l.id]+q,6)
             if totals[l.id]>l.pending: raise UserError(_('El saldo ERP cambió; revise %s.')%l.sku)
             release=self.env['radis.pick.release'].sudo().create({'task_id':t.id,'dispatch_id':d.id,'quantity':q})
             if t.requires_serial:
@@ -210,7 +212,7 @@ class PickOrder(models.Model):
                     # Local unique holds remain enforced; ERP checks every series at final preflight.
                     self.env['radis.dispatch.serial'].sudo().create({'line_id':l.id,'serial':s.serial,'actor_id':s.actor_id.id,'location_id':s.location_id.id,'location_path':s.location_id.full_code})
                 serials.sudo().write({'release_id':release.id,'active_hold':False})
-            t.sudo().write({'released':round(t.released+q,3)})
+            t.sudo().write({'released':round(t.released+q,6)})
             t._event('released',q,reason=d.name)
         for l in d.line_ids: l.sudo().write({'picked':totals.get(l.id,0)})
         d._refresh(complete=True)
@@ -230,7 +232,7 @@ class PickOrder(models.Model):
                 if self.env['radis.dispatch.serial'].sudo().search_count([('company_id','=',self.company_id.id),('serial','=',s.serial),('active_hold','=',True)]): raise UserError(_('Serie ahora reservada en otra salida: %s')%s.serial)
                 if self.env['radis.pick.serial'].sudo().search_count([('company_id','=',self.company_id.id),('serial','=',s.serial),('active_hold','=',True)]): raise UserError(_('Serie ahora reservada en otra tarea: %s')%s.serial)
             serials.sudo().write({'release_id':False,'active_hold':True})
-            t.sudo().write({'released':round(t.released-r.quantity,3)}); r.write({'restored':True}); t._event('restored',r.quantity,reason=d.name)
+            t.sudo().write({'released':round(t.released-r.quantity,6)}); r.write({'restored':True}); t._event('restored',r.quantity,reason=d.name)
         # The cancelled output is historical. Start a fresh shell from ERP before allowing picks/releases.
         fresh=self.env['radis.dispatch']._start(self.control_id,self.document_id)
         if fresh.pick_order_id or fresh.state!='preparing' or any(fresh.line_ids.mapped('picked')): raise UserError(_('Existe otra preparación activa.'))
@@ -239,13 +241,13 @@ class PickOrder(models.Model):
 
     def action_close(self):
         self._guard(); self._lock()
-        if self.state!='active' or self.current_dispatch_id.state!='confirmed' or any(round(t.assigned-t.released,3)>0 for t in self.task_ids): raise UserError(_('Hay cantidades planificadas sin despacho confirmado.'))
+        if self.state!='active' or self.current_dispatch_id.state!='confirmed' or any(round(t.assigned-t.released,6)>0 for t in self.task_ids): raise UserError(_('Hay cantidades planificadas sin despacho confirmado.'))
         self.sudo().write({'state':'closed'}); return True
 
     def action_close_pending(self):
         self._guard(); self._lock(); d=self.current_dispatch_id; d._lock()
         if self.state!='active' or d.state not in ('preparing','confirmed') or not (self.close_reason or '').strip(): raise UserError(_('Indique motivo y resuelva primero la salida actual.'))
-        if any(round(t.picked-t.released,3)>0 for t in self.task_ids): raise UserError(_('Existe mercadería preparada sin salida. Debe consolidarla o devolverla al sector antes de cerrar.'))
+        if any(round(t.picked-t.released,6)>0 for t in self.task_ids): raise UserError(_('Existe mercadería preparada sin salida. Debe consolidarla o devolverla al sector antes de cerrar.'))
         for t in self.task_ids.filtered(lambda t:t.remaining>0):
             t._event('closed_pending',t.remaining,reason=self.close_reason)
         if d.state=='preparing': d.sudo().write({'state':'cancelled'})
@@ -269,8 +271,8 @@ class PickOrderLine(models.Model):
     sku=fields.Char(related='source_line_id.sku',store=True)
     unit=fields.Selection(related='source_line_id.unit',store=True)
     requires_serial=fields.Boolean(related='source_line_id.requires_serial',store=True)
-    pending=fields.Float(related='source_line_id.pending',digits=(16,3))
-    planned=fields.Float('A preparar',digits=(16,3),required=True)
+    pending=fields.Float(related='source_line_id.pending',digits=(18,6))
+    planned=fields.Float('A preparar',digits=(18,6),required=True)
     task_ids=fields.One2many('radis.pick.task','order_line_id')
 
     def write(self,vals):
@@ -278,7 +280,7 @@ class PickOrderLine(models.Model):
             if set(vals)!={'planned'}: raise AccessError(_('Solo se modifica la cantidad planificada.'))
             for l in self:
                 l.order_id._guard(); l.order_id._lock()
-                if l.order_id.state!='draft' or amount(vals['planned'],l.unit)>l.pending: raise UserError(_('Cantidad o estado inválido.'))
+                if l.order_id.state!='draft' or amount(vals['planned'],l.unit,l.requires_serial)>l.pending: raise UserError(_('Cantidad o estado inválido.'))
         return super().write(vals)
 
 
@@ -289,11 +291,11 @@ class PickTask(models.Model):
     task_label=fields.Char(compute='_label')
     can_operate=fields.Boolean(compute='_compute_can_operate')
 
-    @api.depends('user_id','order_state','remaining')
+    @api.depends('user_id','order_state','remaining','deferred')
     @api.depends_context('uid')
     def _compute_can_operate(self):
         for task in self:
-            task.can_operate=task.user_id==self.env.user and task.order_state=='active' and task.remaining>0
+            task.can_operate=task.user_id==self.env.user and task.order_state=='active' and task.remaining>0 and not task.deferred
 
 
     def _label(self):
@@ -315,14 +317,16 @@ class PickTask(models.Model):
     sector_id=fields.Many2one('radis.warehouse.node',string='Sector',ondelete='restrict',index=True)
     user_id=fields.Many2one('res.users',string='Responsable',ondelete='restrict',index=True)
     excluded_sector_ids=fields.Many2many('radis.warehouse.node','radis_pick_task_excluded_rel','task_id','sector_id')
-    initial_assigned=fields.Float('Asignado originalmente',digits=(16,3),required=True)
-    transferred_out=fields.Float('Transferido a otros sectores',compute='_status',store=True,digits=(16,3))
-    assigned=fields.Float('Asignado',digits=(16,3),required=True)
-    picked=fields.Float('Preparado',digits=(16,3),default=0)
-    consolidated=fields.Float('Consolidado',digits=(16,3),default=0)
-    released=fields.Float('Incluido en salidas',digits=(16,3),default=0)
-    remaining=fields.Float('Por preparar',compute='_status',store=True,digits=(16,3))
-    state=fields.Selection([('unassigned','Sin asignar'),('pending','Pendiente'),('progress','En preparación'),('partial','Parcial'),('prepared','Preparada'),('consolidated','Consolidada'),('released','En salida'),('transferred','Transferida')],compute='_status',store=True,index=True)
+    initial_assigned=fields.Float('Asignado originalmente',digits=(18,6),required=True)
+    transferred_out=fields.Float('Transferido a otros sectores',compute='_status',store=True,digits=(18,6))
+    assigned=fields.Float('Asignado',digits=(18,6),required=True)
+    picked=fields.Float('Preparado',digits=(18,6),default=0)
+    consolidated=fields.Float('Consolidado',digits=(18,6),default=0)
+    released=fields.Float('Incluido en salidas',digits=(18,6),default=0)
+    remaining=fields.Float('Por preparar',compute='_status',store=True,digits=(18,6))
+    deferred=fields.Boolean('Saldo para próximo envío',default=False,readonly=True)
+    deferred_reason=fields.Text('Motivo del faltante',readonly=True)
+    state=fields.Selection([('deferred','Para próximo envío'),('unassigned','Sin asignar'),('pending','Pendiente'),('progress','En preparación'),('partial','Parcial'),('prepared','Preparada'),('consolidated','Consolidada'),('released','En salida'),('transferred','Transferida')],compute='_status',store=True,index=True)
     assigned_at=fields.Datetime('Asignado el',required=True)
     started_at=fields.Datetime('Inicio')
     completed_at=fields.Datetime('Fin preparación')
@@ -340,13 +344,13 @@ class PickTask(models.Model):
     def _check_quantities(self):
         for t in self: validated(pl.check_quantities,t.assigned,t.picked,t.consolidated,t.released)
 
-    @api.depends('initial_assigned','assigned','picked','consolidated','released','user_id','started_at')
+    @api.depends('initial_assigned','assigned','picked','consolidated','released','user_id','started_at','deferred')
     def _status(self):
         for t in self:
-            t.remaining=round(t.assigned-t.picked,3)
-            t.transferred_out=round(t.initial_assigned-t.assigned,3)
+            t.remaining=round(t.assigned-t.picked,6)
+            t.transferred_out=round(t.initial_assigned-t.assigned,6)
             t.finished_count=int(t.assigned>0 and t.remaining==0)
-            t.state=('transferred' if not t.assigned else 'unassigned' if not t.user_id else 'released' if t.released==t.assigned else 'consolidated' if t.consolidated==t.assigned else 'prepared' if t.picked==t.assigned else 'partial' if t.picked else 'progress' if t.started_at else 'pending')
+            t.state=('transferred' if not t.assigned else 'deferred' if t.deferred and t.remaining>0 else 'unassigned' if not t.user_id else 'released' if t.released==t.assigned else 'consolidated' if t.consolidated==t.assigned else 'prepared' if t.picked==t.assigned else 'partial' if t.picked else 'progress' if t.started_at else 'pending')
 
     @api.depends('assigned_at','started_at','completed_at','consolidated_at')
     def _times(self):
@@ -374,8 +378,27 @@ class PickTask(models.Model):
         self.env['radis.pick.event'].sudo().create({'task_id':self.id,'kind':kind,'quantity':qty,'location_id':location.id if location else False,
             'serial':serial or False,'reason':reason or False,'actor_id':self.env.uid})
 
+    def _check_not_deferred(self):
+        if self.deferred: raise UserError(_('Saldo reservado para próximo envío. El supervisor debe reactivarlo.'))
+
+    def action_defer(self):
+        self._guard(supervisor=self.env.user.has_group(SUP))
+        self._check_not_deferred()
+        if self.remaining<=0: raise UserError(_('No hay saldo por dejar pendiente.'))
+        return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'defer'})._open()
+
+    def action_resume(self):
+        self._guard(supervisor=True)
+        if not self.deferred or self.remaining<=0: raise UserError(_('No hay saldo aplazado.'))
+        if self.order_id.current_dispatch_id.state not in ('preparing','confirmed'):
+            raise UserError(_('Resuelva primero la salida actual.'))
+        self.sudo().write({'deferred':False})
+        self._event('resumed',self.remaining,reason=self.deferred_reason)
+        return True
+
     def action_start(self):
         self._guard()
+        self._check_not_deferred()
         if self.remaining<=0: raise UserError(_('No hay saldo por preparar.'))
         if not self.started_at:
             self.sudo().write({'started_at':fields.Datetime.now()}); self._event('start',0)
@@ -383,6 +406,7 @@ class PickTask(models.Model):
 
     def action_operate(self):
         self._guard()
+        self._check_not_deferred()
         return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'pick'})._open()
 
     def action_correct(self):
@@ -395,6 +419,7 @@ class PickTask(models.Model):
 
     def action_shortage(self):
         self._guard()
+        self._check_not_deferred()
         return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'shortage'})._open()
 
     def action_consolidate(self):
@@ -413,8 +438,8 @@ class PickEvent(models.Model):
     product_id=fields.Many2one(related='task_id.product_id',store=True)
     unit=fields.Selection(related='task_id.unit',store=True)
     actor_id=fields.Many2one('res.users',required=True,index=True)
-    kind=fields.Selection([(k,v) for k,v in [('assigned','Asignación'),('start','Inicio'),('pick','Preparación'),('consolidate','Consolidación'),('transfer','Traspaso'),('shortage','Faltante'),('released','Salida'),('restored','Restitución'),('corrected','Corrección / devolución al sector'),('closed_pending','Cierre de saldo planificado')]],required=True)
-    quantity=fields.Float(digits=(16,3))
+    kind=fields.Selection([(k,v) for k,v in [('assigned','Asignación'),('start','Inicio'),('pick','Preparación'),('consolidate','Consolidación'),('transfer','Traspaso'),('shortage','Faltante'),('released','Salida'),('restored','Restitución'),('corrected','Corrección / devolución al sector'),('closed_pending','Cierre de saldo planificado'),('deferred','Saldo para próximo envío'),('resumed','Saldo reactivado')]],required=True)
+    quantity=fields.Float(digits=(18,6))
     location_id=fields.Many2one('radis.warehouse.node',ondelete='restrict')
     serial=fields.Char()
     reason=fields.Text('Motivo / referencia')
@@ -441,7 +466,7 @@ class PickRelease(models.Model):
     _description='Asignación de mercadería consolidada a una salida'
     task_id=fields.Many2one('radis.pick.task',required=True,ondelete='restrict')
     dispatch_id=fields.Many2one('radis.dispatch',required=True,ondelete='restrict',index=True)
-    quantity=fields.Float(required=True,digits=(16,3))
+    quantity=fields.Float(required=True,digits=(18,6))
     restored=fields.Boolean(default=False)
 
 

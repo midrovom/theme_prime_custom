@@ -35,7 +35,7 @@ class VisualWizardActionTests(unittest.TestCase):
                                      UserError=ValueError, _=lambda s: s)
         create = Mock(return_value=self.record)
         task = NS(id=18, remaining=5, location_ids=NS(ids=[23, 24]),
-                  _visual_read_guard=Mock(), _guard=Mock(),
+                  _visual_read_guard=Mock(), _guard=Mock(), _check_not_deferred=Mock(),
                   env={'radis.pick.operation': NS(create=create)})
         action = action_pick_at(task, 23)
         create.assert_called_once_with({'task_id': 18, 'mode': 'pick', 'location_id': 23})

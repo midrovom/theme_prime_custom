@@ -85,7 +85,7 @@ class PendingRow(models.TransientModel):
 
     invoice_number=fields.Char('Factura',readonly=True)
     customer=fields.Char('Cliente',readonly=True)
-    pending=fields.Float('Pendiente (referencial ERP)',digits=(16,4),readonly=True)
+    pending=fields.Float('Pendiente (referencial ERP)',digits=(18,6),readonly=True)
     status=fields.Char('Situación',readonly=True)
     owner=fields.Char('Responsable',readonly=True)
 
@@ -107,7 +107,7 @@ class PickWizard(models.TransientModel):
     serial_ids=fields.One2many(related='line_id.serial_ids',compute_sudo=False)
     location_ids=fields.Many2many(related='line_id.location_ids',compute_sudo=False)
     location_paths=fields.Text(related='line_id.location_paths',compute_sudo=False)
-    quantity=fields.Float('Cantidad total recogida',digits=(16,3))
+    quantity=fields.Float('Cantidad total recogida',digits=(18,6))
     unit=fields.Selection(related='line_id.unit',compute_sudo=False)
     serial=fields.Char('Serie / IMEI')
     remove_serial_id=fields.Many2one('radis.dispatch.serial',string='Serie a retirar')

@@ -18,17 +18,17 @@ def digits(value, length, field):
 
 UNITS = ('unidad', 'm2', 'metro', 'kg', 'caja', 'pallet')
 
-def quantity(value, unit='unidad'):
+def quantity(value, unit='unidad', serial=False):
     if unit not in UNITS:
         raise ValueError('Unidad no reconocida')
-    # Discrete units and measured quantities; at most three decimals.
+    # ERP may send fractional quantities even for generic unit/caja/pallet. Only serial items are indivisible.
     if isinstance(value, bool):
         raise ValueError('Cantidad inválida')
     try:
         n = Decimal(str(value))
-        if not n.is_finite() or n < 0 or (n != n.to_integral_value() if unit in ('unidad','caja','pallet') else n != n.quantize(Decimal('0.001'))) or n > 2147483647:
-            raise ValueError('Cantidad inválida: respete la unidad, precisión máxima de 3 decimales y saldo no negativo')
-        return int(n) if unit in ('unidad','caja','pallet') else float(n)
+        if not n.is_finite() or n < 0 or (n != n.to_integral_value() if serial else n != n.quantize(Decimal('0.000001'))) or n > 2147483647:
+            raise ValueError('Cantidad inválida: máximo 6 decimales, saldo no negativo y cantidades enteras para productos con serie')
+        return int(n) if n == n.to_integral_value() else float(n)
     except (InvalidOperation, TypeError, OverflowError):
         raise ValueError('Cantidad inválida') from None
 
@@ -57,7 +57,7 @@ def invoice(data, company, warehouse, document=None):
             raise ValueError('Identificador de línea repetido')
         seen.add(line_id)
         unit = line.get('unidad') or 'unidad'
-        sold, sent, pending = [quantity(line.get(k), unit) for k in ('cantidad_facturada','cantidad_despachada','cantidad_pendiente')]
+        sold, sent, pending = [quantity(line.get(k), unit, serial=line.get('requiere_serie') is True) for k in ('cantidad_facturada','cantidad_despachada','cantidad_pendiente')]
         if sent > sold or Decimal(str(pending)) > Decimal(str(sold)) - Decimal(str(sent)):
             raise ValueError('Cantidades ERP inconsistentes')
         if type(line.get('requiere_serie')) is not bool:
@@ -108,7 +108,7 @@ def validate_picks(lines, current, complete=False):
     used = set()
     for l in lines:
         unit = l.get('unidad','unidad')
-        n = quantity(l['cantidad'], unit)
+        n = quantity(l['cantidad'], unit, serial=l['requiere_serie'])
         if not n:
             continue
         match = current_by_id.get(l['linea_id'])

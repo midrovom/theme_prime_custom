@@ -27,8 +27,12 @@ class LogicTests(unittest.TestCase):
     def test_negative(self):
         with self.assertRaises(ValueError): logic.quantity(-1)
     def test_invalid_quantities(self):
-        for q in (0.1,True,'NaN','Infinity','bad',None,2147483648):
+        for q in (0.0000001,True,'NaN','Infinity','bad',None,2147483648):
             with self.subTest(q=q),self.assertRaises(ValueError): logic.quantity(q)
+    def test_six_decimals(self):
+        for unit in logic.UNITS: self.assertEqual(logic.quantity(12.345678,unit),12.345678)
+        self.assertRaises(ValueError,logic.quantity,1.000001,'unidad',True)
+        self.assertRaises(ValueError,logic.quantity,1.0000001,'m2')
     def test_duplicate_serial(self):
         p=deepcopy(self.picks);p[0]['series']=['S1','S1']
         with self.assertRaises(ValueError): logic.validate_picks(p,self.current)
