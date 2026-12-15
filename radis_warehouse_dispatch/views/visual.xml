@@ -1,0 +1,8 @@
+<odoo>
+  <record id="view_responsibility_history_list" model="ir.ui.view">
+    <field name="name">radis.pick.responsibility.history.list</field><field name="model">radis.pick.responsibility.history</field>
+    <field name="arch" type="xml"><list create="0" edit="0" delete="0"><field name="create_date"/><field name="sector_path"/><field name="actor_id"/><field name="before"/><field name="after"/></list></field>
+  </record>
+  <record id="action_responsibility_history" model="ir.actions.act_window"><field name="name">Historial de responsables</field><field name="res_model">radis.pick.responsibility.history</field><field name="view_mode">list</field><field name="view_id" ref="view_responsibility_history_list"/></record>
+  <menuitem id="menu_responsibility_history" name="Historial de responsables" parent="menu_settings" action="action_responsibility_history" sequence="26" groups="group_admin"/>
+</odoo>

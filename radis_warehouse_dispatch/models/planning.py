@@ -367,6 +367,7 @@ class PickTask(models.Model):
         self.order_id.sudo()._lock(); self.invalidate_recordset()
         self.check_access('read')
         if not supervisor and self.user_id!=self.env.user: raise AccessError(_('Responsable cambió.'))
+        if not supervisor and (self.sector_id.id,self.env.uid) not in self.order_id.sudo()._candidates(self.order_line_id.sudo()): raise AccessError(_('La autorización del sector o producto cambió.'))
         if self.order_state!='active': raise UserError(_('La orden no está publicada o ya cerró.'))
 
     def _event(self,kind,qty,location=None,serial=None,reason=None):

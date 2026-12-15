@@ -7,3 +7,5 @@ from . import local_logistics
 from . import planning
 
 from . import pending
+
+from . import visual

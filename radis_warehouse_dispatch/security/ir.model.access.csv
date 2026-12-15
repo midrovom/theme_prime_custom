@@ -28,3 +28,4 @@ access_pick_release_supervisor,Salida picking supervisor,model_radis_pick_releas
 access_pick_operation_operator,Operacion picking operador,model_radis_pick_operation,group_operator,1,1,1,1
 access_pending_document_supervisor,Documentos ERP supervisor,model_radis_dispatch_pending_document,group_supervisor,1,0,0,0
 access_pending_line_supervisor,Lineas ERP supervisor,model_radis_dispatch_pending_line,group_supervisor,1,0,0,0
+access_pick_responsibility_history_admin,Historial responsables,model_radis_pick_responsibility_history,group_admin,1,0,0,0

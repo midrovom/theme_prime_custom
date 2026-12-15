@@ -1,0 +1,44 @@
+.radis_resp_panel,.radis_visual_pick {padding:16px; color:var(--body-color, #263344); background:var(--body-bg, #fff);}
+.radis_visual_pick {height:100%;overflow:auto;max-width:1100px;margin:auto;}
+.radis_visual_header {display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:12px;margin-bottom:12px;}
+.radis_visual_header h2,.radis_visual_product h3,.radis_visual_map h3,.radis_visual_locations h3 {font-size:1.2rem;margin:0 0 6px;}
+.radis_visual_header p,.radis_visual_hint {font-size:.9rem;margin:4px 0;}
+.radis_visual_touch {min-height:44px;min-width:44px;white-space:normal;}
+.radis_visual_actions,.radis_resp_chips {display:flex;flex-wrap:wrap;gap:8px;}
+.radis_visual_kpis {display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;margin:12px 0;}
+.radis_visual_kpis>div {padding:12px;background:#edf2f7;color:#263344;border-radius:10px;display:flex;flex-direction:column;overflow-wrap:anywhere;}
+.radis_visual_kpis strong {font-size:1.35rem;}
+.radis_resp_controls {display:flex;flex-direction:column;gap:8px;margin:12px 0;}
+.radis_resp_controls label {display:flex;align-items:center;gap:8px;}
+.radis_resp_controls input {width:20px;height:20px;flex:none;}
+.radis_resp_users {display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:8px;margin:8px 0;}
+.radis_resp_choice,.radis_resp_user,.radis_visual_location {border:1px solid #9daebc;background:#fff;color:#263344;border-radius:9px;padding:10px;min-height:44px;text-align:left;}
+.radis_resp_user {display:flex;flex-direction:column;gap:4px;}
+.radis_resp_user:disabled {opacity:1;cursor:default;}
+.radis_resp_choice.is-selected,.radis_resp_user.is-selected,.radis_visual_location.is-selected {border:2px solid #28674d;background:#e3f5e9;}
+.radis_resp_sector {display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;padding:10px;margin:6px 0;border-left:5px solid #278453;border-radius:8px;background:#e5f5eb;color:#184832;}
+.radis_resp_sector.no-owner {border-color:#b86c08;background:#fff0d5;color:#684000;}
+.radis_resp_sector small,.radis_visual_product small,.radis_visual_location small {display:block;}
+.radis_visual_product {display:flex;align-items:center;gap:12px;border:1px solid #cbd5e1;border-radius:12px;padding:12px;}
+.radis_visual_product img {width:76px;height:76px;object-fit:contain;border-radius:6px;background:#fff;}
+.radis_visual_route {padding:14px;border:1px solid #a7c2da;border-radius:12px;background:#eff6ff;color:#173653;margin:12px 0;}
+.radis_visual_route>strong,.radis_visual_route>small {display:block;}
+.radis_visual_path {display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:8px 0;font-weight:600;}
+.radis_visual_path span {padding:6px 9px;background:white;border-radius:6px;}
+.radis_visual_path .radis_sector_target {background:#1b6245;color:#fff;}
+.radis_visual_map,.radis_visual_locations {margin:14px 0;}
+.radis_visual_legend {display:flex;gap:14px;flex-wrap:wrap;margin:8px 0;font-size:.9rem;}
+.radis_visual_legend b {display:inline-block;width:13px;height:13px;border-radius:3px;vertical-align:middle;margin-right:3px;}
+.radis_legend_match {background:#278453;}.radis_legend_other {background:#b0bdc9;}
+.radis_visual_grid_scroll {overflow:auto;max-height:60vh;border:1px solid #cbd5e1;border-radius:8px;padding:8px;}
+.radis_visual_grid {display:grid;gap:5px;align-items:stretch;}
+.radis_visual_cell {display:flex;flex-direction:column;align-items:center;justify-content:center;gap:3px;border:1px solid #afbeca;border-radius:7px;padding:5px;min-height:60px;overflow-wrap:anywhere;font-size:.9rem;}
+.radis_visual_cell.is-other {background:#e8edf1;color:#52606d;opacity:1;}
+.radis_visual_cell.is-match {background:#d9f4e3;border:2px solid #278453;color:#125633;}
+.radis_visual_cell.is-selected {background:#16623f;color:white;outline:2px solid #16623f;outline-offset:2px;}
+.radis_visual_location {display:flex;align-items:center;gap:10px;width:100%;margin:6px 0;overflow-wrap:anywhere;}
+.radis_visual_location>div {flex:1;min-width:0;}
+.radis_visual_staging {background:#edf2f7;color:#263344;padding:12px;border-radius:8px;margin:12px 0;}
+.radis_visual_footer {display:flex;flex-direction:column;gap:8px;padding-bottom:14px;}
+.radis_visual_footer button {width:100%;}
+@media(max-width:650px){.radis_visual_pick,.radis_resp_panel{padding:10px;}.radis_visual_kpis{grid-template-columns:repeat(2,minmax(0,1fr));}.radis_visual_product img{width:56px;height:56px;}.radis_resp_users{grid-template-columns:repeat(auto-fit,minmax(140px,1fr));}}

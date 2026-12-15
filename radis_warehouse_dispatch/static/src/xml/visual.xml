@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+<t t-name="radis_warehouse_dispatch.DashboardResponsibilities" t-inherit="radis_smart_warehouse.Dashboard" t-inherit-mode="extension">
+  <xpath expr="//nav[contains(concat(' ', normalize-space(@class), ' '), ' rw-toolbar ')]" position="inside">
+    <button t-if="state.dispatchMapAllowed" t-att-class="resp.open?'rw-tab active':'rw-tab'" t-on-click="toggleResponsibilities"><i class="fa fa-users"/> Responsables</button>
+  </xpath>
+  <xpath expr="//nav[contains(concat(' ', normalize-space(@class), ' '), ' rw-toolbar ')]" position="after">
+    <section t-if="resp.open" class="rw-panel radis_resp_panel">
+      <div class="radis_visual_header"><div><h2>Responsables y carga por sector</h2><p>Seleccione el galpón y bloque en el mapa. Las responsabilidades pertenecen al espacio físico; los permisos de bodega siguen siendo independientes.</p></div><button class="rw-chip radis_visual_touch" t-att-disabled="resp.busy" t-on-click="refreshResponsibilities"><i class="fa fa-refresh"/> Actualizar carga</button></div>
+      <div class="radis_visual_kpis"><div><small>Sectores del bloque</small><strong t-esc="responsibilitySectors.length"/></div><div><small>Con responsable</small><strong t-esc="responsibilitySectors.filter(s=>responsibilityInfo(s).ids.length).length"/></div><div><small>Sin responsable</small><strong t-esc="responsibilitySectors.filter(s=>!responsibilityInfo(s).ids.length).length"/></div><div><small>Tareas sin asignar (filtro)</small><strong t-esc="resp.data.unassigned || 0"/></div></div>
+      <p t-if="resp.busy">Consultando responsables…</p><p t-elif="!responsibilitySectors.length">No hay sectores configurados con bodegas disponibles en este bloque.</p>
+      <div t-if="state.dispatchMapEdit and responsibilitySectors.length" class="radis_resp_controls">
+        <div class="radis_visual_header"><strong>1. Seleccionar sectores</strong><button class="rw-chip radis_visual_touch" t-on-click="selectAllResponsibilitySectors">Todo el bloque</button></div>
+        <div class="radis_resp_chips"><button t-foreach="responsibilitySectors" t-as="s" t-key="s.id" t-att-class="'radis_resp_choice '+(resp.selected.includes(s.id)?'is-selected':'')" t-on-click="()=>this.toggleResponsibilitySector(s.id)"><i t-att-class="resp.selected.includes(s.id)?'fa fa-check-square-o':'fa fa-square-o'"/> <t t-esc="s.code"/> · <t t-esc="s.name"/></button></div>
+      </div>
+      <strong t-esc="state.dispatchMapEdit?'2. Seleccionar responsables (o arrastrar al sector)':'Responsables disponibles y carga'"/>
+      <div class="radis_resp_users"><button t-foreach="responsibilityUsers" t-as="u" t-key="u.id" t-att-class="'radis_resp_user '+(resp.users.includes(u.id)?'is-selected':'')" t-att-disabled="!state.dispatchMapEdit or resp.busy" t-att-draggable="state.dispatchMapEdit?'true':'false'" t-on-dragstart="(ev)=>this.dragResponsibility(ev,u)" t-on-click="()=>this.toggleResponsibilityUser(u.id)"><strong><i class="fa fa-user"/> <t t-esc="u.name"/></strong><small><t t-esc="u.sectors"/> sectores · <t t-esc="u.pending"/> pendientes · <t t-esc="u.done"/> preparadas</small></button></div>
+      <p t-if="!responsibilityUsers.length">No hay responsables elegibles para la selección. Revise permisos por bodega y grupo Preparador.</p>
+      <div t-if="state.dispatchMapEdit" class="radis_resp_controls"><label class="radis_visual_touch"><input type="checkbox" t-model="resp.replace"/> Reemplazar responsables actuales (sin marcar: agregar)</label><label t-if="resp.replace" class="radis_visual_touch"><input type="checkbox" t-model="resp.reassign"/> Reasignar el saldo de tareas de responsables retirados</label><small>Si no se reasigna, el supervisor deberá revisar las tareas afectadas. No se modifica lo preparado.</small><button class="rw-btn radis_visual_touch" t-att-disabled="resp.busy or !responsibilitySelected.length or (!resp.users.length and !resp.replace)" t-on-click="saveResponsibilities">Guardar responsables</button></div>
+      <small>Indicadores por tareas de órdenes activas; no son cantidades de inventario. La carga solo incluye bodegas autorizadas al usuario.</small>
+    </section>
+  </xpath>
+  <xpath expr="//div[contains(concat(' ', normalize-space(@class), ' '), ' rw-sector-head ')]" position="after">
+    <div t-if="resp.open and responsibilityInfo(s)" t-att-class="'radis_resp_sector '+(responsibilityInfo(s).ids.length?'has-owner':'no-owner')" t-on-dragover="(ev)=>this.allowResponsibilityDrop(ev,s)" t-on-drop="(ev)=>this.dropResponsibility(ev,s)">
+      <div><strong><i class="fa fa-users"/> <t t-esc="responsibilityInfo(s).names.join(', ') || 'Sin responsable'"/></strong><small><t t-esc="responsibilityInfo(s).pending"/> pendientes · <t t-esc="responsibilityInfo(s).done"/> preparadas · <t t-esc="responsibilityInfo(s).unassigned"/> sin asignar</small></div>
+      <button t-if="state.dispatchMapEdit" class="rw-chip radis_visual_touch" t-att-disabled="resp.busy" t-on-click="()=>this.editResponsibilitySector(s)">Asignar / cambiar</button>
+    </div>
+  </xpath>
+</t>
+<t t-name="radis_warehouse_dispatch.VisualPick">
+  <div class="radis_visual_pick">
+    <div class="radis_visual_header"><h2>Recogida visual</h2><div class="radis_visual_actions"><button class="btn btn-outline-secondary radis_visual_touch" t-att-disabled="state.busy" t-on-click="reload"><i class="fa fa-refresh"/> Actualizar</button><button class="btn btn-outline-secondary radis_visual_touch" t-on-click="openTask">Ver tarea</button></div></div>
+    <p t-if="state.busy and !state.data">Cargando mapa…</p><p t-if="state.error" class="alert alert-warning">No se pudo consultar la tarea. Actualice o vuelva a Mis tareas.</p>
+    <t t-if="state.data">
+      <t t-set="d" t-value="state.data"/>
+      <div class="radis_visual_product"><img t-if="d.product_id" t-att-src="'/web/image/product.product/'+d.product_id+'/image_128'" alt="Producto"/><div><small t-esc="d.sku"/><h3 t-esc="d.product"/><span>Documento: <t t-esc="d.document"/></span><small t-esc="d.user"/></div></div>
+      <div class="radis_visual_kpis"><div><small>Asignado</small><strong t-esc="d.assigned"/></div><div><small>Preparado</small><strong t-esc="d.picked"/></div><div><small>Por preparar</small><strong t-esc="d.remaining"/></div><div><small>Unidad</small><strong t-esc="d.unit"/></div></div>
+      <div class="radis_visual_route"><small>DIRÍGETE A</small><strong t-esc="d.warehouse"/><div class="radis_visual_path"><span t-esc="d.root"/><i class="fa fa-angle-right"/><span t-esc="d.block || 'Sin bloque'"/><i class="fa fa-angle-right"/><span class="radis_sector_target" t-esc="d.sector || 'Sin sector asignado'"/></div><small t-esc="d.sector_path"/><p t-if="d.sector_note" t-esc="d.sector_note"/></div>
+      <div t-if="d.locations.length" class="radis_visual_map"><h3>Ubicaciones del sector</h3><div class="radis_visual_legend"><span><b class="radis_legend_match"/> Producto registrado</span><span><b class="radis_legend_other"/> Otra ubicación</span></div><div class="radis_visual_grid_scroll"><div class="radis_visual_grid" t-att-style="gridStyle"><button t-foreach="d.locations" t-as="l" t-key="l.id" t-att-style="cellStyle(l)" t-att-class="'radis_visual_cell '+(l.match?'is-match':'is-other')+(state.selected===l.id?' is-selected':'')" t-att-disabled="!l.match" t-on-click="()=>this.select(l)"><i t-att-class="l.match?'fa fa-map-marker':'fa fa-cubes'"/><strong t-esc="l.code"/><small t-if="l.match">Producto aquí</small></button></div></div></div>
+      <div t-if="!matches.length" class="alert alert-warning">No hay ubicaciones vigentes del producto en este sector. Informe al supervisor o reporte el faltante desde la tarea.</div>
+      <div t-if="matches.length" class="radis_visual_locations"><h3>Posiciones de recogida</h3><button t-foreach="matches" t-as="l" t-key="l.id" t-att-class="'radis_visual_location '+(state.selected===l.id?'is-selected':'')" t-on-click="()=>this.select(l)"><i class="fa fa-map-marker"/><div><strong t-esc="l.path"/><small t-esc="l.name"/><small t-if="l.note" t-esc="l.note"/></div><i t-if="state.selected===l.id" class="fa fa-check-circle"/></button></div>
+      <p class="radis_visual_hint">Mapa referencial construido con las coordenadas registradas. No indica stock, posición del usuario ni ruta física óptima. Verifique las cantidades en el sitio.</p>
+      <div class="radis_visual_staging"><i class="fa fa-archive"/> <strong>Después de recoger: </strong><t t-esc="d.staging || 'Zona de consolidación por definir'"/></div>
+      <div class="radis_visual_footer"><button class="btn btn-primary radis_visual_touch" t-att-disabled="state.busy or !selected or !d.can_pick" t-on-click="openOperation"><i class="fa fa-barcode"/> <t t-esc="d.serial?'Escanear serie en esta ubicación':'Registrar cantidad en esta ubicación'"/></button><small t-if="!d.can_pick">Consulta de solo lectura: tarea sin saldo, no publicada o no asignada a usted con permisos vigentes.</small></div>
+    </t>
+  </div>
+</t>
+</templates>

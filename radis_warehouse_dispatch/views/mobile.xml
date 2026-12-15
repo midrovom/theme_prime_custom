@@ -23,12 +23,13 @@
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="sku"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title text-break"><field name="product_id"/></div>
      <div class="radis_card_meta">Doc. <field name="document_number"/> · <field name="control_id"/></div>
-     <div class="radis_card_meta fw-semibold"><i class="fa fa-map-marker me-1" title="Sector"/><field name="sector_id"/></div>
+     <div class="radis_card_meta fw-semibold"><i class="fa fa-map-marker me-1" title="Sector"/><field name="visual_sector_path"/></div>
      <div class="radis_card_meta"><field name="user_id"/> · <field name="priority"/></div>
      <div class="radis_card_metric"><span>Por preparar · <field name="unit"/></span><strong><field name="remaining"/></strong></div>
      <div class="d-flex flex-wrap justify-content-between gap-2"><span>Asignado: <field name="assigned"/></span><span>Preparado: <field name="picked"/></span></div>
      <div t-if="record.requires_serial.raw_value" class="small fw-semibold text-warning mt-1">Requiere escaneo de serie</div>
-     <t t-if="record.can_operate.raw_value"><button name="action_operate" type="object" string="Preparar / escanear" class="btn btn-primary radis_touch mt-2">Preparar / escanear</button><button name="action_shortage" type="object" string="Reportar faltante" class="btn btn-outline-secondary radis_touch mt-1">Reportar faltante</button></t>
+     <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Ir a ubicación / preparar" class="btn btn-primary radis_touch mt-2">Ir a ubicación / preparar</button><button name="action_shortage" type="object" string="Reportar faltante" class="btn btn-outline-secondary radis_touch mt-1">Reportar faltante</button></t>
+     <button t-if="!record.can_operate.raw_value" name="action_visual_pick" type="object" class="btn btn-outline-secondary radis_touch mt-2">Ver mapa de recogida</button>
      <a type="open" role="button" string="Ver tarea y ubicaciones" class="btn btn-outline-primary radis_touch mt-2">Ver tarea y ubicaciones</a>
     </t></templates>
    </kanban>

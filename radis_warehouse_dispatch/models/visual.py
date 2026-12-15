@@ -1,0 +1,208 @@
+"""Visual responsibility management and task-specific collection map."""
+from collections import defaultdict
+from odoo import api, fields, models, _
+from odoo.exceptions import AccessError, UserError
+from .config import OP, SUP, ADM, require
+from .planning import company_lock
+from . import planning_logic as pl
+
+
+class ResponsibilityHistory(models.Model):
+    _name = 'radis.pick.responsibility.history'
+    _description = 'Historial de responsables por sector'
+    _order = 'id desc'
+    company_id = fields.Many2one('res.company', required=True, index=True)
+    sector_id = fields.Many2one('radis.warehouse.node', ondelete='set null')
+    sector_path = fields.Char(required=True)
+    actor_id = fields.Many2one('res.users', required=True)
+    before = fields.Char('Responsables anteriores')
+    after = fields.Char('Responsables nuevos')
+
+
+class VisualNode(models.Model):
+    _inherit = 'radis.warehouse.node'
+
+    def write(self, vals):
+        if 'dispatch_responsible_ids' not in vals:
+            return super().write(vals)
+        require(self.env, ADM)
+        self.check_access('write')
+        if any(n.company_id != self.env.company or n.level != 'sector' for n in self):
+            raise AccessError(_('Solo se configuran sectores de la empresa activa.'))
+        company_lock(self.env, self.env.company)
+        self.invalidate_recordset(['dispatch_responsible_ids'])
+        before = {n.id: n.dispatch_responsible_ids for n in self}
+        result = super().write(vals)
+        history = []
+        for n in self:
+            after = n.dispatch_responsible_ids
+            if set(before[n.id].ids) != set(after.ids):
+                history.append({'company_id': n.company_id.id, 'sector_id': n.id, 'sector_path': n.full_code,
+                                'actor_id': self.env.uid, 'before': ', '.join(before[n.id].sudo().mapped('name')),
+                                'after': ', '.join(after.sudo().mapped('name'))})
+        if history:
+            self.env['radis.pick.responsibility.history'].sudo().create(history)
+        return result
+
+    @api.model
+    def dashboard(self, control_id=False):
+        data = super().dashboard(control_id)
+        data['dispatchMapAllowed'] = self.env.user.has_group(SUP)
+        data['dispatchMapEdit'] = self.env.user.has_group(ADM)
+        return data
+
+    @api.model
+    def _visual_controls(self, authorized_only=True):
+        domain = [('company_id', '=', self.env.company.id)]
+        if authorized_only:
+            domain.append(('dispatch_user_ids', 'in', [self.env.uid]))
+        return self.env['radis.warehouse.control'].sudo().search(domain)
+
+    @api.model
+    def _visual_eligible(self, controls):
+        group = self.env.ref(OP)
+        company = self.env.company
+        return controls.dispatch_user_ids.filtered(lambda u: u.active and company in u.company_ids and group.id in u.groups_id.ids)
+
+    @api.model
+    def dispatch_map_data(self, control_id=False):
+        require(self.env, SUP)
+        edit = self.env.user.has_group(ADM)
+        allowed = self._visual_controls()
+        config = self._visual_controls(False) if edit else allowed
+        if control_id:
+            selected = config.filtered(lambda c: c.id == control_id)
+            if not selected:
+                return {'sectors': {}, 'users': [], 'editable': edit}
+            config = config.filtered(lambda c: c.physical_root_id == selected.physical_root_id)
+            allowed = allowed.filtered(lambda c: c.id == control_id)
+        sectors = self.search([('company_id', '=', self.env.company.id), ('level', '=', 'sector'),
+                               ('physical_root_id', 'in', config.physical_root_id.ids)])
+        users = self._visual_eligible(config)
+        by_sector = {}
+        for n in sectors:
+            eligible = self._visual_eligible(config.filtered(lambda c: c.physical_root_id == n.physical_root_id))
+            assigned = n.sudo().dispatch_responsible_ids
+            by_sector[str(n.id)] = {'ids': assigned.ids, 'names': assigned.mapped('name'), 'eligible': eligible.ids,
+                                    'pending': 0, 'done': 0, 'unassigned': 0}
+        # Task metrics are strictly limited to administrative warehouses authorized for the caller.
+        tasks = self.env['radis.pick.task'].search([('company_id', '=', self.env.company.id),
+                    ('control_id', 'in', allowed.ids), ('order_state', '=', 'active'), ('assigned', '>', 0)])
+        load = defaultdict(int); done = defaultdict(int)
+        for t in tasks:
+            row = by_sector.get(str(t.sector_id.id))
+            if t.remaining > 0:
+                if t.user_id: load[t.user_id.id] += 1
+                if row:
+                    row['pending'] += 1
+                    if not t.user_id: row['unassigned'] += 1
+            else:
+                if t.user_id: done[t.user_id.id] += 1
+                if row: row['done'] += 1
+        return {'editable': edit, 'sectors': by_sector,
+                'users': [{'id': u.id, 'name': u.name, 'pending': load[u.id], 'done': done[u.id],
+                           'sectors': sum(u.id in s['ids'] for s in by_sector.values())} for u in users.sorted('name')],
+                'unassigned': sum(t.remaining > 0 and not t.user_id for t in tasks)}
+
+    @api.model
+    def dispatch_map_assign(self, changes, user_ids, replace=False, reassign=False):
+        """Assign to real physical sectors. Only explicit opt-in moves active task balances."""
+        require(self.env, ADM)
+        if not isinstance(changes, list) or not 1 <= len(changes) <= 200 or not isinstance(user_ids, list) or len(user_ids) > 200:
+            raise UserError(_('Seleccione entre 1 y 200 sectores.'))
+        if any(not isinstance(x, dict) or type(x.get('id')) is not int or not isinstance(x.get('expected'), list) or any(type(v) is not int for v in x.get('expected', [])) for x in changes):
+            raise UserError(_('Selección de sectores inválida.'))
+        if any(type(x) is not int or x <= 0 for x in user_ids) or (not replace and not user_ids):
+            raise UserError(_('Seleccione responsables válidos.'))
+        ids = [x['id'] for x in changes]
+        if len(ids) != len(set(ids)):
+            raise UserError(_('Sectores duplicados.'))
+        company_lock(self.env, self.env.company)
+        sectors = self.search([('id', 'in', ids), ('company_id', '=', self.env.company.id), ('level', '=', 'sector')])
+        if set(sectors.ids) != set(ids):
+            raise AccessError(_('Sector fuera de la empresa activa.'))
+        sectors.invalidate_recordset(['dispatch_responsible_ids'])
+        expected = {x['id']: x['expected'] for x in changes}
+        controls = self._visual_controls(False)
+        old = {}
+        for n in sectors:
+            existing = set(n.dispatch_responsible_ids.ids)
+            if existing != set(expected[n.id]):
+                raise UserError(_('La asignación cambió. Actualice el mapa antes de guardar.'))
+            eligible = self._visual_eligible(controls.filtered(lambda c: c.physical_root_id == n.physical_root_id))
+            if not set(user_ids).issubset(eligible.ids):
+                raise UserError(_('Algún usuario no tiene permisos de despacho en el galpón %s.') % n.full_code)
+            old[n.id] = existing
+            new = set(user_ids) if replace else existing | set(user_ids)
+            n.write({'dispatch_responsible_ids': [fields.Command.set(sorted(new))]})
+        moved = 0; unresolved = 0
+        # Reassignment never touches picked, consolidated or released quantities.
+        allowed = self._visual_controls()
+        tasks = self.env['radis.pick.task'].search([('company_id', '=', self.env.company.id), ('control_id', 'in', allowed.ids),
+                ('sector_id', 'in', sectors.ids), ('order_state', '=', 'active'), ('remaining', '>', 0)], order='id')
+        for t in tasks:
+            n = t.sector_id
+            removed = old[n.id] - set(n.dispatch_responsible_ids.ids)
+            if t.user_id.id not in removed:
+                continue
+            if not reassign:
+                unresolved += 1; continue
+            t._guard(supervisor=True)
+            if not t.remaining or t.user_id.id not in removed:
+                continue
+            o = t.order_id.sudo(); line = t.order_line_id.sudo()
+            load = o._load()
+            transfer = pl.responsibility_transfer(n.id, t.user_id.id, t.assigned, t.picked, t.consolidated, t.released, o._candidates(line), load)
+            if not transfer:
+                unresolved += 1; continue
+            pair, qty, retained = transfer
+            former = t.user_id.sudo().name
+            t.sudo().write({'assigned': retained})
+            if t.picked and not t.remaining and not t.completed_at:
+                t.sudo().write({'completed_at': fields.Datetime.now(), 'consolidated_at': fields.Datetime.now() if t.consolidated == t.assigned else False})
+            new = o._make_task(line, qty, pair, t.excluded_sector_ids.ids)
+            t._event('transfer', qty, reason='Cambio de responsable en el mismo sector: %s → tarea %s' % (former, new.id))
+            moved += 1
+        return {'updated': len(sectors), 'moved': moved, 'unresolved': unresolved}
+
+
+class VisualTask(models.Model):
+    _inherit = 'radis.pick.task'
+
+    visual_sector_path = fields.Char(related='sector_id.full_code', string='Ruta física', readonly=True)
+
+    def _visual_read_guard(self):
+        self.ensure_one(); require(self.env, OP); self.check_access('read'); self.control_id._dispatch_check()
+        if self.user_id != self.env.user and not self.env.user.has_group(SUP):
+            raise AccessError(_('Tarea asignada a otro responsable.'))
+
+    def action_visual_pick(self):
+        self._visual_read_guard()
+        return {'type': 'ir.actions.client', 'tag': 'radis_dispatch_visual_pick', 'name': _('Recogida visual'),
+                'params': {'task_id': self.id}, 'target': 'current'}
+
+    def visual_pick_data(self):
+        self._visual_read_guard()
+        sector = self.sector_id
+        if sector and (sector.company_id != self.company_id or sector.physical_root_id != self.control_id.physical_root_id):
+            raise AccessError(_('Sector fuera de la bodega de la tarea.'))
+        matches = self.location_ids
+        locations = self.env['radis.warehouse.node'].search([('parent_id', '=', sector.id), ('level', '=', 'location')]) if sector else self.env['radis.warehouse.node']
+        unit_labels = dict(self._fields['unit']._description_selection(self.env))
+        return {'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
+                'document': self.document_number, 'warehouse': self.control_id.display_name,
+                'root': sector.physical_root_id.name if sector else self.control_id.physical_root_id.name,
+                'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',
+                'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
+                'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
+                'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
+                'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
+                'locations': [{'id': n.id, 'code': n.code, 'name': n.name, 'path': n.full_code, 'note': n.note,
+                               'x': n.grid_x, 'y': n.grid_y, 'w': n.grid_w, 'h': n.grid_h, 'match': n in matches} for n in locations]}
+
+    def action_pick_at(self, location_id):
+        self._visual_read_guard()
+        self._guard()
+        if self.remaining <= 0 or type(location_id) is not int or location_id not in self.location_ids.ids:
+            raise UserError(_('Seleccione una ubicación válida y una tarea con saldo pendiente.'))
+        return self.env['radis.pick.operation'].create({'task_id': self.id, 'mode': 'pick', 'location_id': location_id})._open()
