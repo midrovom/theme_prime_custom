@@ -74,7 +74,9 @@ class PendingDocument(models.Model):
     def _detail_for(self,control,doc):
         control._dispatch_check()
         company=(control.company_id.company_registry or '').strip()
-        record=self.search([('company_id','=',control.company_id.id),('company_code','=',company),('control_id','=',control.id),('document_type','=','FA'),('document_id','=',doc)],limit=1)
+        # Operators may consume only the exact document after the explicit warehouse check.
+        # No new public read ACL on the pending catalog or source_data.
+        record=self.sudo().with_company(control.company_id).search([('company_id','=',control.company_id.id),('company_code','=',company),('control_id','=',control.id),('document_type','=','FA'),('document_id','=',doc)],limit=1)
         if not record or not record.line_ids: raise UserError(_('Documento sin saldo en la última carga. Sincronice pendientes.'))
         rows=record.line_ids.sudo().mapped('source_data'); h=rows[0]; products=[]
         for r in rows:

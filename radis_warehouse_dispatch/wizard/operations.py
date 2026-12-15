@@ -135,7 +135,7 @@ class PickWizard(models.TransientModel):
         if not l.requires_serial: raise UserError(_('Este producto no requiere serie.'))
         serial=validated(logic.text,self.serial,'serie',160)
         self._validate_location(l)
-        l._verify_serial(serial)
+        # Local scan; ERP availability is verified when generating the guide.
         try:
             with self.env.cr.savepoint():
                 self.env['radis.dispatch.serial'].sudo().create({'line_id':l.id,'serial':serial,'actor_id':self.env.uid,
@@ -169,6 +169,7 @@ class BatchWizard(models.TransientModel):
     tc_vehicle_id=fields.Many2one('tc.vehicle',string='Vehículo')
     locality_ids=fields.One2many('radis.dispatch.locality.row','wizard_id',readonly=True)
     locality_id=fields.Many2one('radis.dispatch.locality.row',string='Localidad de emisión',domain="[('wizard_id','=',id)]")
+    locality_code_input=fields.Char('Código localidad ERP (manual)', help='Opcional: ingrese el código real si no ha consultado las localidades. Se valida con el ERP al generar el lote.')
     last_sequence=fields.Char('Última guía ERP',readonly=True)
     start_date=fields.Date('Inicio traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
     end_date=fields.Date('Fin traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
@@ -197,19 +198,24 @@ class BatchWizard(models.TransientModel):
             loc=validated(logic.locality,x,cfg.company_code)
             if loc['codigo'] in seen: raise UserError(_('Localidades ERP duplicadas.'))
             seen.add(loc['codigo']); vals.append(fields.Command.create({'code':loc['codigo'],'name':loc['nombre']+' ('+loc['establecimiento']+'-'+loc['punto_emision']+')','origin':loc['direccion']}))
-        self.write({'locality_id':False,'last_sequence':False,'locality_ids':[fields.Command.clear()]+vals})
+        self.write({'locality_id':False,'locality_code_input':False,'last_sequence':False,'locality_ids':[fields.Command.clear()]+vals})
         return open_wizard(self)
 
     @api.onchange('locality_id')
     def _onchange_loc(self):
         if self.locality_id:
             self.origin=self.locality_id.origin
+            self.locality_code_input=False
         self.last_sequence=False
 
     def _locality(self,cfg):
-        if not self.locality_id or self.locality_id.wizard_id!=self: raise UserError(_('Seleccione una localidad consultada para este lote.'))
-        data=cfg._request('guias/ultima',{'localidad':self.locality_id.code})
-        return validated(logic.locality,data,cfg.company_code,self.locality_id.code)
+        if self.locality_id and self.locality_id.wizard_id!=self: raise UserError(_('Localidad fuera de este lote.'))
+        manual=(self.locality_code_input or '').strip()
+        if self.locality_id and manual and manual!=self.locality_id.code: raise UserError(_('Seleccione una sola localidad de emisión.'))
+        code=self.locality_id.code or manual
+        code=validated(logic.text,code,'código de localidad ERP',80)
+        data=cfg._request('guias/ultima',{'localidad':code})
+        return validated(logic.locality,data,cfg.company_code,code)
 
     def action_last(self):
         cfg=self._cfg(); loc=self._locality(cfg)
@@ -230,6 +236,7 @@ class BatchWizard(models.TransientModel):
         for d in docs: d._guard(supervisor=True); d._lock()
         if any(d.state!='ready' or d.company_code!=cfg.company_code for d in docs): raise UserError(_('Solo despachos por confirmar de la empresa activa.'))
         if len(docs.control_id.physical_root_id)!=1: raise UserError(_('El lote debe salir del mismo galpón físico.'))
+        cfg._check_final_services(any(l.requires_serial and l.picked for d in docs for l in d.line_ids))
         loc=self._locality(cfg)
         # The queue freezes selections; preflight and final registration validate
         # each invoice independently, so a failed invoice does not block the lot.

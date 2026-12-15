@@ -1,3 +1,7 @@
+# R1.5.2 — Preparación local sin POST
+
+Ver `OPERACION_LOCAL_R1_5_2.md` para el flujo vigente. La preparación usa el snapshot GET y la validación en tiempo real se exige antes de reservar/confirmar. Esta sección prevalece sobre las referencias anteriores a la obligatoriedad de POST durante picking.
+
 # Actualización R1.5.1 — corrección de instalación Kanban
 
 Se sustituyen cuatro botones `type="open"` sin nombre por enlaces Kanban nativos `a type="open" role="button"`, conservando sus etiquetas y tamaño táctil. Sin cambios de modelos, datos, API ni permisos.

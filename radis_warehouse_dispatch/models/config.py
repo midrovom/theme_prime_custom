@@ -56,7 +56,7 @@ class ERPConfig(models.Model):
     api_despachos_estado = fields.Char('Estado despacho', default='radis_dispatch_estado', groups=ADM)
     api_guias_estado = fields.Char('Estado electrónico', default='radis_dispatch_guias_estado', groups=ADM)
     logistics_source = fields.Selection([('erp','Importación ERP (histórico)'),('dispatch','Despachos Odoo')], string='Origen de nuevas guías logísticas', default='erp', required=True, help='Active Despachos Odoo al realizar el corte operativo por compañía.')
-    api_enabled = fields.Boolean('Habilitar operación ERP', default=False, help='Active únicamente después de validar los servicios y probar ping.')
+    api_enabled = fields.Boolean('Habilitar confirmación definitiva ERP (POST)', default=False, help='No se requiere para sincronizar, planificar, preparar o consolidar. Active después de validar los servicios definitivos.')
     api_ready = fields.Boolean('Integración configurada', compute='_compute_api_ready', store=True)
     active = fields.Boolean(default=True)
     _sql_constraints = [('company_unique','unique(company_id)','Solo una configuración por empresa.')]
@@ -89,7 +89,7 @@ class ERPConfig(models.Model):
     def _for_company(self, company):
         cfg = self.sudo().search([('company_id','=',company.id),('active','=',True),('api_ready','=',True)],limit=1)
         if not cfg:
-            raise UserError(_('Configure API Administrator y el argumento POST para esta empresa antes de operar.'))
+            raise UserError(_('Para generar o confirmar guías, habilite y configure los servicios POST del ERP. La preparación local puede continuar.'))
         return cfg
 
     def _api_record(self, endpoint):
@@ -110,17 +110,38 @@ class ERPConfig(models.Model):
             raise UserError(_('Se requiere exactamente una API POST activa %s para la empresa.') % name)
         return admin, name
 
+    def _post_method(self, admin):
+        method=getattr(admin,'call_api',None)
+        if not callable(method):
+            raise UserError(_('El adaptador POST call_api no está disponible en API Administrator. Configure la integración definitiva; la preparación local permanece guardada.'))
+        return method
+
+    def _check_final_services(self, requires_serial=False):
+        self.ensure_one()
+        if not self.api_ready:
+            raise UserError(_('Habilite los POST del ERP antes de generar guías.'))
+        endpoints=['facturas/detalle','guias/ultima','guias/reservar','despachos/confirmar','despachos/estado']
+        if requires_serial:
+            endpoints.append('series/validar')
+        for endpoint in endpoints:
+            admin, name=self._api_record(endpoint)
+            try:
+                api_contract.call_kwargs(self._post_method(admin),self.company_id.id,self.payload_argument,{})
+            except ValueError as exc:
+                raise UserError(str(exc)) from None
+
     def _request(self, endpoint, payload=None):
         admin, name = self._api_record(endpoint)
+        method=self._post_method(admin)
         try:
-            kwargs = api_contract.call_kwargs(admin.call_api, self.company_id.id,
+            kwargs = api_contract.call_kwargs(method, self.company_id.id,
                 self.payload_argument, dict(payload or {}, empresa=self.company_code))
         except ValueError as exc:
             raise UserError(str(exc)) from None
         # Una única llamada. Nunca probar firmas alternativas después de un error:
         # el ERP podría haber registrado una operación definitiva.
         try:
-            response = admin.call_api(name, **kwargs)
+            response = method(name, **kwargs)
         except Exception:
             raise UserError(_('API Administrator no confirmó la operación %s. Verifique el estado antes de repetir.') % name) from None
         try:
@@ -134,7 +155,7 @@ class ERPConfig(models.Model):
         for endpoint in api_contract.DEFAULT_NAMES:
             admin, name = self.sudo()._api_record(endpoint)
             try:
-                api_contract.call_kwargs(admin.call_api, self.company_id.id, self.payload_argument, {})
+                api_contract.call_kwargs(self._post_method(admin), self.company_id.id, self.payload_argument, {})
             except ValueError as exc:
                 raise UserError(str(exc)) from None
         return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'10 servicios activos y firma formal compatible; aún falta probar el envío real.','type':'success','sticky':False}}

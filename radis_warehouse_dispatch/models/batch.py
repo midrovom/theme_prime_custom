@@ -175,7 +175,8 @@ class DispatchProcessing(models.Model):
         if self.state=='queued':
             try:
                 with self.env.cr.savepoint():
-                    detail=self._refresh(complete=True)
+                    self._cfg()._check_final_services(any(l.requires_serial and l.picked for l in self.line_ids))
+                    detail=self._refresh(complete=True,verify_serials=True,live=True)
                     if (not self.invoice_key or detail['numero_factura']!=self.invoice_number or
                         detail['cliente']['identificacion']!=self.customer_id_number or
                         detail['cliente']['direccion']!=self.destination or

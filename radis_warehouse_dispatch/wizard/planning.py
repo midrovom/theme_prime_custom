@@ -106,15 +106,15 @@ class PickOperation(models.TransientModel):
         if not self.location_id or self.location_id not in t.location_ids: raise UserError(_('Seleccione una ubicación válida del sector asignado.'))
         n=1 if t.requires_serial else amount(self.quantity,t.unit)
         if not 0<n<=t.remaining: raise UserError(_('Cantidad superior al saldo asignado o igual a cero.'))
-        o._check_live(line,n)
+        o._check_cached(line,n)
         serial=False
         if t.requires_serial:
             serial=(self.serial or '').strip()
             if not serial or len(serial)>160: raise UserError(_('Serie inválida.'))
             # All local pick/legacy scan paths take the same company advisory lock.
             if self.env['radis.dispatch.serial'].sudo().search_count([('company_id','=',t.company_id.id),('serial','=',serial),('active_hold','=',True)]): raise UserError(_('Serie reservada en otra salida.'))
-            # Original source line retains the correct product and document identity.
-            line.source_line_id._verify_serial(serial)
+            # Local syntax, quantity, sector and uniqueness checks only.
+            # ERP availability and SKU/warehouse association are checked at final preflight.
             try:
                 with self.env.cr.savepoint():
                     self.env['radis.pick.serial'].sudo().create({'task_id':t.id,'serial':serial,'actor_id':self.env.uid,'location_id':self.location_id.id})

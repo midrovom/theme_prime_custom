@@ -83,6 +83,8 @@ class Dispatch(models.Model):
             if existing.owner_id != self.env.user and not self.env.user.has_group(SUP):
                 raise UserError(_('La factura ya está en preparación o confirmación por otro usuario.'))
             return existing.with_env(self.env)
+        # A previously confirmed exit is not reflected in an older GET snapshot.
+        self._check_snapshot_after_exit(cfg, control, doc)
         data = self.env['radis.dispatch.pending.document']._detail_for(control,doc)
         info=validated(logic.invoice,data,cfg.company_code,control.code,doc)
         if not any(l['cantidad_pendiente'] for l in info['productos']):
@@ -92,8 +94,7 @@ class Dispatch(models.Model):
         except ValueError:
             raise UserError(_('Fecha de factura inválida.')) from None
         local = cfg.logistics_source == 'dispatch'
-        if local and (not info['cliente']['codigo'] or not info['cliente']['destino_codigo'] or any(not l['unidad_informada'] for l in info['productos'] if l['cantidad_pendiente'])):
-            raise UserError(_('El ERP debe informar código de cliente, código de destino y unidad de cada línea.'))
+        # Fiscal/logistics identity is validated at final registration, not at picking.
         vals=dict(local_source=local, customer_code=info['cliente']['codigo'], destination_code=info['cliente']['destino_codigo'], name=self.env['ir.sequence'].sudo().next_by_code('radis.dispatch') or 'DSP-'+uuid.uuid4().hex[:10], uid=str(uuid.uuid4()),
             company_id=control.company_id.id,control_id=control.id,company_code=cfg.company_code,document_id=doc,invoice_number=info['numero_factura'],invoice_date=date,
             invoice_key=info['clave_factura'],customer_name=info['cliente']['nombre'],customer_id_number=info['cliente']['identificacion'],destination=info['cliente']['direccion'],city=info['cliente']['ciudad'],owner_id=self.env.uid,
@@ -103,8 +104,6 @@ class Dispatch(models.Model):
                 rec=self.sudo().create(vals)
         except IntegrityError:
             raise UserError(_('Otro usuario inició este documento simultáneamente. Actualice la consulta.')) from None
-        if local:
-            rec._prepare_local_identity()
         rec._event('Inicio de preparación',actor=self.env.uid)
         return rec.with_env(self.env)
 
@@ -141,9 +140,25 @@ class Dispatch(models.Model):
             raise UserError(_('Cambió el código empresa de la conexión ERP.'))
         return cfg
 
-    def _detail(self):
+    @api.model
+    def _check_snapshot_after_exit(self, cfg, control, doc):
+        if not cfg.pending_last_sync:
+            raise UserError(_('Sincronice documentos pendientes antes de preparar.'))
+        if self.sudo().search_count([('company_id','=',control.company_id.id),('control_id','=',control.id),
+                ('document_id','=',doc),('state','=','confirmed'),('confirmed_at','>=',cfg.pending_last_sync)]):
+            raise UserError(_('Sincronice pendientes después de la última salida confirmada de este documento.'))
+
+    def _detail(self, live=False):
         self.ensure_one()
-        data=self._cfg()._request('facturas/detalle',self._identity())
+        if live:
+            data=self._cfg()._request('facturas/detalle',self._identity())
+        else:
+            self.control_id._dispatch_check()
+            cfg=self.env['radis.dispatch.config']._pending_config(self.company_id)
+            if cfg.company_code != self.company_code:
+                raise UserError(_('Cambió el código empresa de la conexión ERP.'))
+            self._check_snapshot_after_exit(cfg,self.control_id,self.document_id)
+            data=self.env['radis.dispatch.pending.document']._detail_for(self.control_id,self.document_id)
         return validated(logic.invoice,data,self.company_code,self.control_id.code,self.document_id)
 
     def _identity(self):
@@ -153,9 +168,11 @@ class Dispatch(models.Model):
         return [{'linea_id':l.line_key,'sku':l.sku,'cantidad':l.picked,'requiere_serie':l.requires_serial,'unidad':l.unit or 'unidad',
                  'series':l.serial_ids.sorted('id').mapped('serial')} for l in self.line_ids]
 
-    def _refresh(self, complete=False, verify_serials=False, validate=True):
+    def _refresh(self, complete=False, verify_serials=False, validate=True, live=False):
         self.ensure_one()
-        info=self._detail()
+        if verify_serials and not live:
+            raise UserError(_('La verificación ERP de series corresponde a la confirmación definitiva.'))
+        info=self._detail(live=live)
         if validate:
             validated(logic.validate_picks,self._picks(),info['productos'],complete)
         by_id={l['linea_id']:l for l in info['productos']}
@@ -176,16 +193,16 @@ class Dispatch(models.Model):
         if self.state not in ('preparing','ready'):
             raise UserError(_('Solo puede consultar saldos de una preparación.'))
         self._refresh(validate=False)
-        self._event('Saldos consultados')
+        self._event('Saldos consultados desde la última sincronización GET; no validados en tiempo real')
         return True
 
     def action_ready(self):
         self._guard(owner=True); self._lock()
         if self.state!='preparing':
             raise UserError(_('El despacho no está en preparación.'))
-        self._refresh(complete=True,verify_serials=True)
+        self._refresh(complete=True)
         self.sudo().write({'state':'ready','ready_at':fields.Datetime.now()})
-        self._event('Preparación terminada; pendiente de guía')
+        self._event('Preparación local terminada; pendiente de validación ERP y guía')
         return True
 
     def action_reopen(self):

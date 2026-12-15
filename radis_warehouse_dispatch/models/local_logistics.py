@@ -60,6 +60,8 @@ class DispatchDirectLogistics(models.Model):
             return
         if not self.env.su:
             raise AccessError(_('Solo el servicio interno puede homologar identidades.'))
+        if not (self.customer_code or '').strip():
+            raise UserError(_('Se requiere el código del cliente ERP antes de emitir la guía.'))
         if not erp_destination_code(self.destination_code):
             raise UserError(_('Se requiere el código de destino logístico del ERP.'))
         # Same transaction lock/order as the original guide importer.

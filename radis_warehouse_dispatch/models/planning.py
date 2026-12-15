@@ -166,13 +166,13 @@ class PickOrder(models.Model):
         self.sudo().write({'state':'active','planned_by':self.env.uid,'published_at':fields.Datetime.now()})
         return True
 
-    def _erp_detail(self):
+    def _cached_detail(self):
         return self.current_dispatch_id._detail()
 
-    def _check_live(self,line,new_prepared=0):
-        data=self._erp_detail(); by={x['linea_id']:x for x in data['productos']}; latest=by.get(line.line_key,{})
+    def _check_cached(self,line,new_prepared=0):
+        data=self._cached_detail(); by={x['linea_id']:x for x in data['productos']}; latest=by.get(line.line_key,{})
         if latest.get('sku')!=line.sku or latest.get('unidad')!=line.unit or latest.get('requiere_serie')!=line.requires_serial:
-            raise UserError(_('La línea cambió en el ERP.'))
+            raise UserError(_('La línea cambió en la última sincronización ERP.'))
         # Released counts only include currently reserved or confirmed output. For a pending output, ERP
         # may already have registered it; do not allow more picks until it is resolved.
         d=self.current_dispatch_id
@@ -180,7 +180,7 @@ class PickOrder(models.Model):
         # Ready is still local, hence its release counts toward pending ERP.
         ready_qty=sum(r.quantity for r in self.env['radis.pick.release'].sudo().search([('dispatch_id','=',d.id),('task_id.order_line_id','=',line.id),('restored','=',False)])) if d.state=='ready' else 0
         outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,3)
-        if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo pendiente ERP insuficiente para la preparación acumulada de %s.')%line.sku)
+        if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo de la última sincronización insuficiente para la preparación acumulada de %s.')%line.sku)
 
     def action_release(self):
         self._guard(); self._lock()
@@ -207,15 +207,15 @@ class PickOrder(models.Model):
                 serials=t.serial_ids.filtered(lambda s:s.consolidated and not s.release_id)
                 if len(serials)!=q: raise UserError(_('Series consolidadas inconsistentes.'))
                 for s in serials:
-                    l._verify_serial(s.serial)
+                    # Local unique holds remain enforced; ERP checks every series at final preflight.
                     self.env['radis.dispatch.serial'].sudo().create({'line_id':l.id,'serial':s.serial,'actor_id':s.actor_id.id,'location_id':s.location_id.id,'location_path':s.location_id.full_code})
                 serials.sudo().write({'release_id':release.id,'active_hold':False})
             t.sudo().write({'released':round(t.released+q,3)})
             t._event('released',q,reason=d.name)
         for l in d.line_ids: l.sudo().write({'picked':totals.get(l.id,0)})
-        d._refresh(complete=True,verify_serials=True)
+        d._refresh(complete=True)
         d.sudo().write({'state':'ready','ready_at':fields.Datetime.now(),'owner_id':self.env.uid})
-        d._event('Salida consolidada desde '+self.name)
+        d._event('Salida consolidada localmente desde '+self.name+'; pendiente de validación ERP')
         return d.action_form()
 
     def action_restore(self):
