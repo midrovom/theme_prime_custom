@@ -1,7 +1,7 @@
 <odoo>
  <record id="view_plate_factor_list" model="ir.ui.view">
   <field name="name">radis.dispatch.plate.factor.list</field><field name="model">radis.dispatch.plate.factor</field>
-  <field name="arch" type="xml"><list editable="bottom"><field name="company_id"/><field name="sku"/><field name="plate_factor"/></list></field>
+  <field name="arch" type="xml"><list editable="bottom"><field name="company_id"/><field name="sku"/><field name="plate_factor"/><field name="other_unit_confirmed"/></list></field>
  </record>
  <record id="action_plate_factor" model="ir.actions.act_window"><field name="name">Equivalencias por placa</field><field name="res_model">radis.dispatch.plate.factor</field><field name="view_mode">list</field><field name="view_id" ref="view_plate_factor_list"/></record>
  <menuitem id="menu_plate_factor" name="Equivalencias por placa" parent="menu_settings" action="action_plate_factor" sequence="60" groups="group_admin"/>

@@ -49,9 +49,11 @@ class Packaging(unittest.TestCase):
         w=NS(quantity_mode='packages',pack_pallet_factor=10,pack_box_factor=2,pack_plate_factor=1)
         l=NS(unit='m2',requires_serial=False,_packaging_factors=Mock(return_value=(12,2,1)))
         with self.assertRaisesRegex(UserError,'Cambió'):calculate(w,l,True)
-        for unit,serial in [('m2',True),('unidad',False)]:
-            l.unit=unit;l.requires_serial=serial
-            with self.assertRaises(UserError):calculate(w,l,True)
+        l.unit='m2';l.requires_serial=True
+        with self.assertRaises(UserError):calculate(w,l,True)
+        l.unit='unidad';l.requires_serial=False;l._packaging_factors.return_value=(10,2,1)
+        w.pack_pallets=3;w.pack_boxes=4;w.pack_plates=2;w.pack_extra=0
+        self.assertEqual(calculate(w,l,True),40)
     def test_scope_and_latest_row(self):
         s=src('models/packaging.py','OrderLinePackaging','_packaging_factors')
         for expected in ('order.company_id.id','order.control_id.id','order.document_id','line.line_key','line.sku','factor_caja','factor_pallet','factor_placa'):

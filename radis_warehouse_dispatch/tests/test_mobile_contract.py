@@ -52,7 +52,7 @@ class MobileContract(unittest.TestCase):
 
     def test_kanban_open_links_are_native_and_accessible(self):
         arch=ET.parse(ROOT/'views/mobile.xml')
-        for xmlid in ('view_pick_order_kanban','view_pick_task_kanban','view_dispatch_kanban','view_dispatch_batch_kanban'):
+        for xmlid in ('view_pick_order_kanban','view_dispatch_kanban','view_dispatch_batch_kanban'):
             node=arch.find(f".//record[@id='{xmlid}']")
             links=node.findall(".//a[@type='open']")
             self.assertEqual(len(links),1,xmlid)

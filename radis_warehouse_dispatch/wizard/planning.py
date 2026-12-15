@@ -50,15 +50,15 @@ class PickOperation(models.TransientModel):
     location_ids=fields.Many2many(related='task_id.location_ids',compute_sudo=False)
     location_id=fields.Many2one('radis.warehouse.node',string='Ubicación de recogida')
     quantity=fields.Float('Cantidad de este movimiento',digits=(18,6))
-    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + m²')],string='Forma de ingresar',default='direct',required=True)
-    pack_pallet_factor=fields.Float('m² por pallet',digits=(18,6),readonly=True)
-    pack_box_factor=fields.Float('m² por caja',digits=(18,6),readonly=True)
-    pack_plate_factor=fields.Float('m² por placa',digits=(18,6),readonly=True)
+    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + cantidad suelta')],string='Forma de ingresar',default='direct',required=True)
+    pack_pallet_factor=fields.Float('Cantidad ERP por pallet',digits=(18,6),readonly=True)
+    pack_box_factor=fields.Float('Cantidad ERP por caja',digits=(18,6),readonly=True)
+    pack_plate_factor=fields.Float('Cantidad ERP por placa',digits=(18,6),readonly=True)
     pack_pallets=fields.Float('Pallets completos',digits=(18,6))
     pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
     pack_plates=fields.Float('Placas adicionales',digits=(18,6))
-    pack_extra=fields.Float('m² adicionales sueltos',digits=(18,6))
-    pack_total=fields.Float('Total equivalente (m²)',compute='_pack_preview',digits=(18,6))
+    pack_extra=fields.Float('Cantidad suelta (unidad ERP)',digits=(18,6))
+    pack_total=fields.Float('Total equivalente (unidad ERP)',compute='_pack_preview',digits=(18,6))
     pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
 
     @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial')
@@ -73,8 +73,10 @@ class PickOperation(models.TransientModel):
             if rec:
                 rec.check_access('read'); rec.control_id._dispatch_check()
                 vals.update(packaging.factor_values(rec.sudo().order_line_id))
-            if vals.get('mode') == 'pick' and not vals.get('quantity') and vals.get('pack_box_factor',0)+vals.get('pack_pallet_factor',0)+vals.get('pack_plate_factor',0)>0:
-                vals.setdefault('quantity_mode','packages')
+                if not rec.requires_serial:
+                    vals.setdefault('quantity_mode','packages')
+                    if vals.get('quantity') and not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
+                        vals.setdefault('pack_extra',vals['quantity'])
         return super().create(vals_list)
 
     serial=fields.Char('Serie / IMEI')
@@ -85,7 +87,7 @@ class PickOperation(models.TransientModel):
 
     def action_apply(self):
         self.ensure_one(); self.check_access('read'); t=self.task_id
-        t._guard(supervisor=self.mode in ('transfer','consolidate','correct') or (self.mode=='defer' and self.env.user.has_group(SUP)))
+        t._guard(supervisor=self.mode in ('transfer','consolidate','correct','defer','shortage'))
         o=t.order_id.sudo(); line=t.order_line_id.sudo(); d=o.current_dispatch_id
         if self.mode=='defer':
             t._check_not_deferred()

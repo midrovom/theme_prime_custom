@@ -44,7 +44,7 @@ def conversion(pallets, boxes, plates, extra, factors):
     return number(result)
 
 
-def suggestion(quantity, factors):
+def suggestion(quantity, factors, unit="m²"):
     """A non-binding decomposition of the outstanding area. Not stock by package."""
     fs = tuple(factor(x) for x in factors)
     if not any(fs):
@@ -64,5 +64,5 @@ def suggestion(quantity, factors):
         if count:
             parts.append(f'{count} {label}')
     if remainder:
-        parts.append(f'{format(remainder.normalize(), "f")} m² sueltos')
+        parts.append(f'{format(remainder.normalize(), "f")} {unit} sueltos')
     return ' + '.join(parts)

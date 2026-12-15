@@ -196,7 +196,7 @@ class PickOrder(models.Model):
         outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,6)
         if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo de la última sincronización insuficiente para la preparación acumulada de %s.')%line.sku)
 
-    def action_release(self, task_ids=None):
+    def action_release(self, task_ids=None, task_quantities=None):
         self._guard(); self._lock()
         if self.state!='active': raise UserError(_('Orden no activa.'))
         previous=self.current_dispatch_id
@@ -206,6 +206,16 @@ class PickOrder(models.Model):
             if not isinstance(task_ids,list) or any(type(i) is not int for i in task_ids) or not task_ids or not set(task_ids).issubset({t.id for t,q in allocations}):
                 raise UserError(_('Seleccione tareas de esta orden con cantidades consolidadas disponibles.'))
             allocations=[(t,q) for t,q in allocations if t.id in task_ids]
+        if task_quantities is not None:
+            if not isinstance(task_quantities, dict) or set(task_quantities) != {str(t.id) for t,q in allocations}:
+                raise UserError(_('Selección de cantidades inválida.'))
+            selected=[]
+            for t,q in allocations:
+                n=amount(task_quantities[str(t.id)],t.unit,t.requires_serial)
+                if not 0<n<=q or (t.requires_serial and n!=q):
+                    raise UserError(_('Cantidad de salida inválida: no supere lo consolidado; para series seleccione la tarea completa.'))
+                selected.append((t,n))
+            allocations=selected
         if not allocations: raise UserError(_('No hay mercadería consolidada disponible.'))
         if previous.state=='confirmed':
             d=self.env['radis.dispatch']._start(self.control_id,self.document_id)
@@ -280,6 +290,7 @@ class PickOrder(models.Model):
 class PickOrderLine(models.Model):
     _name='radis.pick.order.line'
     _description='Producto planificado'
+    _rec_name='product_id'
     order_id=fields.Many2one('radis.pick.order',required=True,ondelete='cascade',index=True)
     source_line_id=fields.Many2one('radis.dispatch.line',required=True,ondelete='restrict')
     product_id=fields.Many2one(related='source_line_id.product_id',store=True)
@@ -408,7 +419,7 @@ class PickTask(models.Model):
         if self.deferred: raise UserError(_('Saldo reservado para próximo envío. El supervisor debe reactivarlo.'))
 
     def action_defer(self):
-        self._guard(supervisor=self.env.user.has_group(SUP))
+        self._guard(supervisor=True)
         self._check_not_deferred()
         if self.remaining<=0: raise UserError(_('No hay saldo por dejar pendiente.'))
         return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'defer'})._open()
@@ -444,7 +455,7 @@ class PickTask(models.Model):
         return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'transfer'})._open()
 
     def action_shortage(self):
-        self._guard()
+        self._guard(supervisor=True)
         self._check_not_deferred()
         return self.env['radis.pick.operation'].create({'task_id':self.id,'mode':'shortage'})._open()
 

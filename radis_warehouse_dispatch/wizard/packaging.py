@@ -12,8 +12,8 @@ def calculate(wizard, line, verify=False):
     """Recompute on server; the displayed total is never accepted as an input."""
     if wizard.quantity_mode != 'packages':
         return wizard.quantity
-    if line.unit != 'm2' or line.requires_serial:
-        raise UserError(_('La combinación de embalajes solo está disponible para productos no serializados en m².'))
+    if line.requires_serial:
+        raise UserError(_('Los productos serializados se registran por serie, sin conversión de embalajes.'))
     factors = (wizard.pack_pallet_factor,wizard.pack_box_factor,wizard.pack_plate_factor)
     if verify and factors != line._packaging_factors():
         raise UserError(_('Cambió una equivalencia de embalaje. Cierre el asistente y vuelva a abrirlo.'))
@@ -35,6 +35,6 @@ def preview(wizard, line):
 def description(wizard):
     if wizard.quantity_mode != 'packages':
         return ''
-    return ('Pallets: %s × %s; cajas: %s × %s; placas: %s × %s; m² sueltos: %s' % (
+    return ('Pallets: %s × %s; cajas: %s × %s; placas: %s × %s; cantidad ERP suelta: %s' % (
         wizard.pack_pallets,wizard.pack_pallet_factor,wizard.pack_boxes,wizard.pack_box_factor,
         wizard.pack_plates,wizard.pack_plate_factor,wizard.pack_extra))

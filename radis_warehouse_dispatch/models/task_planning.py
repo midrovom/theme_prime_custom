@@ -49,7 +49,7 @@ class TaskPlanning(models.Model):
             raise UserError(_('Solo se redistribuye el saldo sin recoger de órdenes abiertas.'))
         from ..wizard.operations import open_wizard
         return open_wizard(self.env['radis.pick.allocate.wizard'].create({'line_id':self.order_line_id.id,'task_id':self.id,
-            'mode':'schedule','quantity':self.remaining,'task_date':max(local_today(),self.scheduled_start or local_today()),
+            'mode':'split','quantity':self.remaining,'task_date':max(local_today(),self.scheduled_start or local_today()),
             'task_priority':self.priority or '0','sector_id':self.sector_id.id,'user_id':self.user_id.id}))
 
     def action_schedule_tasks(self):
@@ -87,7 +87,7 @@ class TaskPlanning(models.Model):
     def action_my_pending(self, record_ids=None):
         require(self.env,OP)
         return {'type':'ir.actions.act_window','name':'Mis pendientes de preparación','res_model':self._name,
-                'domain':[('company_id','=',self.env.company.id),('user_id','=',self.env.uid),('order_state','=','active')],
+                'domain':[('company_id','=',self.env.company.id),('user_id','=',self.env.uid),('order_state','=','active'),('remaining','>',0),('deferred','=',False)],
                 'context':{'search_default_pending':1,'tz':'America/Guayaquil'},'views':[[False,'kanban'],[False,'list'],[False,'form']],
                 'view_mode':'kanban,list,form','target':'current'}
 
@@ -127,6 +127,13 @@ class TaskPlanning(models.Model):
 class OrderReleaseSelection(models.Model):
     _inherit='radis.pick.order'
 
+    def action_choose_allocation(self):
+        self._guard()
+        if self.state not in ('draft','active'):
+            raise UserError(_('La orden ya está cerrada.'))
+        from ..wizard.operations import open_wizard
+        return open_wizard(self.env['radis.pick.allocate.choose'].create({'order_id':self.id,'operation':'add'}))
+
     def action_choose_release(self):
         self._guard()
         if self.state!='active' or self.current_dispatch_id.state not in ('preparing','confirmed'):
@@ -134,4 +141,5 @@ class OrderReleaseSelection(models.Model):
         tasks=self.task_ids.filtered(lambda t:t.consolidated>t.released)
         if not tasks: raise UserError(_('No hay mercadería consolidada disponible.'))
         from ..wizard.operations import open_wizard
-        return open_wizard(self.env['radis.pick.release.select'].create({'order_id':self.id,'task_ids':[fields.Command.set(tasks.ids)]}))
+        return open_wizard(self.env['radis.pick.release.select'].create({'order_id':self.id,'task_ids':[fields.Command.set(tasks.ids)],
+            'line_ids':[fields.Command.create({'task_id':t.id,'quantity':round(t.consolidated-t.released,6)}) for t in tasks]}))

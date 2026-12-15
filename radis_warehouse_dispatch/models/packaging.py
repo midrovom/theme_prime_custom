@@ -11,7 +11,8 @@ class PlateFactor(models.Model):
 
     company_id = fields.Many2one('res.company', required=True, default=lambda s:s.env.company, index=True)
     sku = fields.Char('SKU exacto', required=True, index=True)
-    plate_factor = fields.Float('m² por placa', digits=(18,6), required=True)
+    plate_factor = fields.Float('Cantidad ERP por placa', digits=(18,6), required=True)
+    other_unit_confirmed = fields.Boolean('Confirmar equivalencia si unidad ERP no es m²', help='Marque solo si el factor indicado corresponde a la cantidad base real del ERP para una placa, incluso cuando la unidad figura como Unidad u otra.')
     _sql_constraints = [('sku_company_unique','unique(company_id,sku)','Ya existe un factor de placa para este SKU y compañía.')]
 
     @api.constrains('sku','plate_factor')
@@ -33,7 +34,7 @@ class OrderLinePackaging(models.Model):
         """Private: caller must check access on the line or its assigned task first."""
         self.ensure_one()
         line = self.sudo()
-        if line.unit != 'm2' or line.requires_serial:
+        if line.requires_serial:
             return (0.0,0.0,0.0)
         order = line.order_id
         # Source JSON is restricted. Read only the exact document/warehouse/line;
@@ -53,7 +54,7 @@ class OrderLinePackaging(models.Model):
         if not plate:
             conf = self.env['radis.dispatch.plate.factor'].sudo().search([
                 ('company_id','=',order.company_id.id),('sku','=',line.sku)],limit=1)
-            plate = factor(conf.plate_factor) if conf else factor(None)
+            plate = factor(conf.plate_factor) if conf and (line.unit == 'm2' or conf.other_unit_confirmed) else factor(None)
         return tuple(float(x) for x in (pallet,box,plate))
 
     def action_plan_packaging(self):

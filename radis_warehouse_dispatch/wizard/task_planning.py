@@ -17,15 +17,15 @@ class AllocateTask(models.TransientModel):
     task_id=fields.Many2one('radis.pick.task',readonly=True)
     mode=fields.Selection([('plan','Fijar cantidad total de planificación'),('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
     quantity=fields.Float('Cantidad de la nueva tarea / saldo a liberar',digits=(18,6))
-    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + m²')],string='Forma de ingresar',default='direct',required=True)
-    pack_pallet_factor=fields.Float('m² por pallet',digits=(18,6),readonly=True)
-    pack_box_factor=fields.Float('m² por caja',digits=(18,6),readonly=True)
-    pack_plate_factor=fields.Float('m² por placa',digits=(18,6),readonly=True)
+    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + cantidad suelta')],string='Forma de ingresar',default='direct',required=True)
+    pack_pallet_factor=fields.Float('Cantidad ERP por pallet',digits=(18,6),readonly=True)
+    pack_box_factor=fields.Float('Cantidad ERP por caja',digits=(18,6),readonly=True)
+    pack_plate_factor=fields.Float('Cantidad ERP por placa',digits=(18,6),readonly=True)
     pack_pallets=fields.Float('Pallets completos',digits=(18,6))
     pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
     pack_plates=fields.Float('Placas adicionales',digits=(18,6))
-    pack_extra=fields.Float('m² adicionales sueltos',digits=(18,6))
-    pack_total=fields.Float('Total equivalente (m²)',compute='_pack_preview',digits=(18,6))
+    pack_extra=fields.Float('Cantidad suelta (unidad ERP)',digits=(18,6))
+    pack_total=fields.Float('Total equivalente (unidad ERP)',compute='_pack_preview',digits=(18,6))
     pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
 
     @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','line_id','unit','requires_serial')
@@ -40,6 +40,10 @@ class AllocateTask(models.TransientModel):
             if rec:
                 rec.check_access('read'); rec.order_id._guard()
                 vals.update(packaging.factor_values(rec))
+                if not rec.requires_serial:
+                    vals.setdefault('quantity_mode','packages')
+                    if not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
+                        vals.setdefault('pack_extra',vals.get('quantity',0))
         return super().create(vals_list)
 
     task_date=fields.Date('Fecha de preparación',default=lambda s:local_today())
@@ -172,6 +176,67 @@ class SelectRelease(models.TransientModel):
             if w.order_id: w.order_id._guard()
             w.available_task_ids=w.order_id.task_ids.filtered(lambda t:t.consolidated>t.released)
 
+    line_ids=fields.One2many('radis.pick.release.select.line','wizard_id',string='Cantidades para esta salida')
+
     def action_apply(self):
         self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.order_id._guard()
-        return self.order_id.action_release(task_ids=self.task_ids.ids)
+        lines=self.line_ids.filtered('include')
+        if not lines or len(lines)!=len(set(lines.mapped('task_id').ids)):
+            raise UserError(_('Seleccione al menos una tarea sin duplicados.'))
+        if any(l.task_id.order_id!=self.order_id for l in lines):
+            raise UserError(_('Hay tareas que no pertenecen a esta orden.'))
+        return self.order_id.action_release(task_ids=lines.mapped('task_id').ids,
+            task_quantities={str(l.task_id.id):l.quantity for l in lines})
+
+
+class SelectReleaseLine(models.TransientModel):
+    _name='radis.pick.release.select.line'
+    _description='Cantidad consolidada seleccionada para una salida'
+    wizard_id=fields.Many2one('radis.pick.release.select',required=True,ondelete='cascade')
+    task_id=fields.Many2one('radis.pick.task',required=True,readonly=True)
+    include=fields.Boolean('Incluir',default=True)
+    sku=fields.Char(related='task_id.sku',compute_sudo=False)
+    product_id=fields.Many2one(related='task_id.product_id',compute_sudo=False)
+    user_id=fields.Many2one(related='task_id.user_id',compute_sudo=False)
+    scheduled_start=fields.Date(related='task_id.scheduled_start',compute_sudo=False)
+    unit=fields.Selection(related='task_id.unit',compute_sudo=False)
+    requires_serial=fields.Boolean(related='task_id.requires_serial',compute_sudo=False)
+    available=fields.Float('Consolidado disponible',compute='_available',digits=(18,6))
+    quantity=fields.Float('Enviar ahora',digits=(18,6))
+    remaining=fields.Float('Queda para otra salida',compute='_available',digits=(18,6))
+
+    @api.depends('task_id.consolidated','task_id.released','quantity','include')
+    def _available(self):
+        for l in self:
+            l.available=max(0,round(l.task_id.consolidated-l.task_id.released,6))
+            l.remaining=round(l.available-(l.quantity if l.include else 0),6)
+
+
+
+class ChooseAllocation(models.TransientModel):
+    _name='radis.pick.allocate.choose'
+    _description='Elegir producto o tarea para dividir la preparación'
+    order_id=fields.Many2one('radis.pick.order',required=True,readonly=True)
+    order_state=fields.Selection(related='order_id.state',compute_sudo=False)
+    operation=fields.Selection([('total','Definir cantidad total / embalajes'),('add','Agregar una tarea nueva'),('split','Dividir o programar una tarea existente')],required=True,default='add')
+    line_id=fields.Many2one('radis.pick.order.line',string='Producto')
+    task_id=fields.Many2one('radis.pick.task',string='Tarea a dividir')
+
+    @api.onchange('line_id')
+    def _change_line(self):
+        self.task_id=False
+
+    def action_continue_allocation(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.order_id._guard()
+        self.line_id.check_access('read')
+        if not self.line_id or self.line_id.order_id!=self.order_id:
+            raise UserError(_('El producto no pertenece a esta orden.'))
+        if self.operation=='total':
+            if self.order_id.state!='draft': raise UserError(_('Solo se modifica el total antes de publicar.'))
+            return self.line_id.action_plan_packaging()
+        if self.operation=='add': return self.line_id.action_allocate_task()
+        if self.operation=='split':
+            if not self.task_id or self.task_id.order_line_id!=self.line_id:
+                raise UserError(_('Seleccione una tarea de este producto.'))
+            return self.task_id.action_split_task()
+        raise UserError(_('Operación desconocida.'))

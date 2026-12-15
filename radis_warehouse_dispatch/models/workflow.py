@@ -111,8 +111,8 @@ class OrderWorkflow(models.Model):
             d._event('Programación: preparación %s / salida prevista %s' % (o.scheduled_start or 'Sin fecha',o.planned_departure or 'Sin fecha'))
         return True
 
-    def action_release(self, task_ids=None):
-        result=super().action_release(task_ids=task_ids)
+    def action_release(self, task_ids=None, task_quantities=None):
+        result=super().action_release(task_ids=task_ids, task_quantities=task_quantities)
         d=self.current_dispatch_id
         if self.planned_departure and not d.transport_saved:
             d.sudo().write({'departure_date':self.planned_departure})

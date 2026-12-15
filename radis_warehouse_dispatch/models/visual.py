@@ -200,7 +200,8 @@ class VisualTask(models.Model):
                 'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',
                 'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
                 'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
-                'packaging_hint': suggestion(self.remaining, self.order_line_id.sudo()._packaging_factors()) if self.unit == 'm2' and not self.requires_serial else '',
+                'packaging_hint': suggestion(self.remaining, self.order_line_id.sudo()._packaging_factors(), 'm²' if self.unit == 'm2' else unit_labels.get(self.unit, self.unit)) if not self.requires_serial else '',
+                'can_manage': self.env.user.has_group(SUP),
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
                 'locations': [{'id': n.id, 'code': n.code, 'name': n.name, 'path': n.full_code, 'note': n.note,
@@ -212,4 +213,5 @@ class VisualTask(models.Model):
         self._check_not_deferred()
         if self.remaining <= 0 or type(location_id) is not int or location_id not in self.location_ids.ids:
             raise UserError(_('Seleccione una ubicación válida y una tarea con saldo pendiente.'))
+        self.action_start()
         return self.env['radis.pick.operation'].create({'task_id': self.id, 'mode': 'pick', 'location_id': location_id})._open()
