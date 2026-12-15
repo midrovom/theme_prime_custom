@@ -35,3 +35,4 @@ access_pick_schedule_supervisor,Programación de órdenes,model_radis_pick_sched
 access_pick_allocate_supervisor,Distribución de tareas,model_radis_pick_allocate_wizard,group_supervisor,1,1,1,1
 access_pick_task_schedule_supervisor,Programación de tareas,model_radis_pick_task_schedule,group_supervisor,1,1,1,1
 access_pick_release_select_supervisor,Seleccionar tareas de salida,model_radis_pick_release_select,group_supervisor,1,1,1,1
+access_dispatch_plate_factor_admin,Equivalencias placa admin,model_radis_dispatch_plate_factor,group_admin,1,1,1,1

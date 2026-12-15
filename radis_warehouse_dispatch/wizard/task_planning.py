@@ -5,6 +5,7 @@ from ..models.planning import amount, form
 from ..models.workflow import local_today, window
 from ..models import planning_logic as pl
 from .operations import open_wizard
+from . import packaging
 
 PRIORITIES=[('0','Normal'),('1','Alta'),('2','Urgente')]
 
@@ -14,8 +15,33 @@ class AllocateTask(models.TransientModel):
     _description='Distribuir preparación por sector, fecha y responsable'
     line_id=fields.Many2one('radis.pick.order.line',required=True,readonly=True)
     task_id=fields.Many2one('radis.pick.task',readonly=True)
-    mode=fields.Selection([('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
+    mode=fields.Selection([('plan','Fijar cantidad total de planificación'),('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
     quantity=fields.Float('Cantidad de la nueva tarea / saldo a liberar',digits=(18,6))
+    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + m²')],string='Forma de ingresar',default='direct',required=True)
+    pack_pallet_factor=fields.Float('m² por pallet',digits=(18,6),readonly=True)
+    pack_box_factor=fields.Float('m² por caja',digits=(18,6),readonly=True)
+    pack_plate_factor=fields.Float('m² por placa',digits=(18,6),readonly=True)
+    pack_pallets=fields.Float('Pallets completos',digits=(18,6))
+    pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
+    pack_plates=fields.Float('Placas adicionales',digits=(18,6))
+    pack_extra=fields.Float('m² adicionales sueltos',digits=(18,6))
+    pack_total=fields.Float('Total equivalente (m²)',compute='_pack_preview',digits=(18,6))
+    pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
+
+    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','line_id','unit','requires_serial')
+    def _pack_preview(self):
+        for w in self:
+            packaging.preview(w,w)
+
+    @api.model_create_multi
+    def create(self,vals_list):
+        for vals in vals_list:
+            rec=self.env['radis.pick.order.line'].browse(vals.get('line_id') or []).exists()
+            if rec:
+                rec.check_access('read'); rec.order_id._guard()
+                vals.update(packaging.factor_values(rec))
+        return super().create(vals_list)
+
     task_date=fields.Date('Fecha de preparación',default=lambda s:local_today())
     task_priority=fields.Selection(PRIORITIES,string='Prioridad',default='0')
     sector_id=fields.Many2one('radis.warehouse.node',string='Sector')
@@ -26,6 +52,8 @@ class AllocateTask(models.TransientModel):
     sku=fields.Char(related='line_id.sku')
     product_id=fields.Many2one(related='line_id.product_id')
     unit=fields.Selection(related='line_id.unit')
+    requires_serial=fields.Boolean(related='line_id.requires_serial')
+    pending=fields.Float(related='line_id.pending',digits=(18,6))
     planned=fields.Float(related='line_id.planned')
     allocated=fields.Float(related='line_id.allocated')
     remaining=fields.Float(related='task_id.remaining')
@@ -35,7 +63,7 @@ class AllocateTask(models.TransientModel):
     def _limit(self):
         for w in self:
             w.limit=0
-            if w.line_id and not w.task_id:
+            if w.line_id and not w.task_id and w.mode!='plan':
                 w.line_id.order_id._guard()
                 w.limit=w.line_id._allocation_limit()
 
@@ -59,13 +87,18 @@ class AllocateTask(models.TransientModel):
         if o.state not in ('draft','active') or o.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Orden cerrada o salida ERP sin resolver.'))
         t=self.task_id
+        if self.mode=='plan':
+            if t or o.state!='draft': raise UserError(_('Solo se fija el total en una orden sin publicar.'))
+            n=amount(packaging.calculate(self,line,verify=True),line.unit,line.requires_serial)
+            line.write({'planned':n})
+            return o
         if t:
             t.check_access('read')
             if t.order_line_id!=line or t.remaining<=0 or self.mode=='add': raise AccessError(_('Tarea o modo incorrecto.'))
         elif self.mode!='add': raise AccessError(_('Seleccione una tarea existente.'))
         if self.mode=='schedule':
             t._set_individual_schedule(self.task_date,self.task_priority); return o
-        n=amount(self.quantity,line.unit,line.requires_serial)
+        n=amount(packaging.calculate(self,line,verify=True),line.unit,line.requires_serial)
         if n<=0: raise UserError(_('Ingrese una cantidad positiva.'))
         if t and (t.deferred or n>t.remaining): raise UserError(_('Solo se divide saldo no recogido y no aplazado. Reactive primero si corresponde.'))
         if self.mode=='unallocate':
@@ -86,7 +119,7 @@ class AllocateTask(models.TransientModel):
         if not pair: raise UserError(_('No hay sector y responsable elegible para este producto y bodega.'))
         if t:
             self._reduce_task(t,n)
-        new=o._make_task(line,n,pair,schedule={'task_date':self.task_date,'task_priority':self.task_priority or '0'})
+        new=o._make_task(line,n,pair,schedule={'task_date':self.task_date,'task_priority':self.task_priority or '0'},packaging_note=packaging.description(self))
         if t: t._event('transfer',n,reason='División manual → tarea %s. %s'%(new.id,self.reason or ''))
         elif o.state=='active': line.sudo().write({'planned':round(line.planned+n,6)})
         return o

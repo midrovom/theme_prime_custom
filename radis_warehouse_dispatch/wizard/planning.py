@@ -1,10 +1,11 @@
-from odoo import fields, models, _
+from odoo import api, fields, models, _
 from odoo.exceptions import UserError
 from psycopg2 import IntegrityError
 from ..models.planning import amount, company_lock
 from ..models.config import SUP
 from ..models import planning_logic as pl
 from .operations import open_wizard
+from . import packaging
 
 
 class PendingPlan(models.TransientModel):
@@ -49,6 +50,33 @@ class PickOperation(models.TransientModel):
     location_ids=fields.Many2many(related='task_id.location_ids',compute_sudo=False)
     location_id=fields.Many2one('radis.warehouse.node',string='Ubicación de recogida')
     quantity=fields.Float('Cantidad de este movimiento',digits=(18,6))
+    quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + m²')],string='Forma de ingresar',default='direct',required=True)
+    pack_pallet_factor=fields.Float('m² por pallet',digits=(18,6),readonly=True)
+    pack_box_factor=fields.Float('m² por caja',digits=(18,6),readonly=True)
+    pack_plate_factor=fields.Float('m² por placa',digits=(18,6),readonly=True)
+    pack_pallets=fields.Float('Pallets completos',digits=(18,6))
+    pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
+    pack_plates=fields.Float('Placas adicionales',digits=(18,6))
+    pack_extra=fields.Float('m² adicionales sueltos',digits=(18,6))
+    pack_total=fields.Float('Total equivalente (m²)',compute='_pack_preview',digits=(18,6))
+    pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
+
+    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial')
+    def _pack_preview(self):
+        for w in self:
+            packaging.preview(w,w)
+
+    @api.model_create_multi
+    def create(self,vals_list):
+        for vals in vals_list:
+            rec=self.env['radis.pick.task'].browse(vals.get('task_id') or []).exists()
+            if rec:
+                rec.check_access('read'); rec.control_id._dispatch_check()
+                vals.update(packaging.factor_values(rec.sudo().order_line_id))
+            if vals.get('mode') == 'pick' and not vals.get('quantity') and vals.get('pack_box_factor',0)+vals.get('pack_pallet_factor',0)+vals.get('pack_plate_factor',0)>0:
+                vals.setdefault('quantity_mode','packages')
+        return super().create(vals_list)
+
     serial=fields.Char('Serie / IMEI')
     reason=fields.Text('Motivo')
     retry_sectors=fields.Boolean('Reconsiderar sectores descartados (supervisor)')
@@ -69,7 +97,7 @@ class PickOperation(models.TransientModel):
         if self.mode in ('transfer','shortage'):
             t._check_not_deferred()
             if not (self.reason or '').strip(): raise UserError(_('Indique el motivo del traspaso.'))
-            n=t.remaining if self.mode=='shortage' else amount(self.quantity,t.unit,t.requires_serial)
+            n=t.remaining if self.mode=='shortage' else amount(packaging.calculate(self,line,verify=True),t.unit,t.requires_serial)
             if not 0<n<=t.remaining: raise UserError(_('Solo puede transferir cantidad pendiente de preparación.'))
             excluded=set(t.excluded_sector_ids.ids)
             if t.sector_id: excluded.add(t.sector_id.id)
@@ -90,10 +118,10 @@ class PickOperation(models.TransientModel):
                 s=t.sudo().serial_ids.filtered(lambda x:x.serial==serial and not x.consolidated and not x.release_id)
                 if len(s)!=1: raise UserError(_('Serie no disponible para corrección: solo sin consolidar.'))
                 s.unlink(); n=1
-            else: n=amount(self.quantity,t.unit,t.requires_serial); serial=False
+            else: n=amount(packaging.calculate(self,line,verify=True),t.unit,t.requires_serial); serial=False
             if not 0<n<=round(t.picked-t.consolidated,6): raise UserError(_('Solo se corrige cantidad preparada no consolidada.'))
             t.sudo().write({'picked':round(t.picked-n,6),'completed_at':False,'consolidated_at':False})
-            t._event('corrected',-n,serial=serial,reason=self.reason)
+            t._event('corrected',-n,serial=serial,reason=' · '.join(filter(None,[self.reason,packaging.description(self)])))
             return {'type':'ir.actions.act_window_close'}
         if self.mode=='consolidate':
             if not o.staging: raise UserError(_('Orden sin posición de consolidación.'))
@@ -102,18 +130,18 @@ class PickOperation(models.TransientModel):
                 s=t.sudo().serial_ids.filtered(lambda x:x.serial==serial and not x.consolidated and not x.release_id)
                 if len(s)!=1: raise UserError(_('La serie no está pendiente de consolidación en esta tarea.'))
                 s.write({'consolidated':True}); n=1
-            else: n=amount(self.quantity,t.unit,t.requires_serial); serial=False
+            else: n=amount(packaging.calculate(self,line,verify=True),t.unit,t.requires_serial); serial=False
             if not 0<n<=round(t.picked-t.consolidated,6): raise UserError(_('No puede consolidar más de lo preparado.'))
             new=round(t.consolidated+n,6)
             t.sudo().write({'consolidated':new,'consolidated_at':fields.Datetime.now() if new==t.assigned else False})
-            t._event('consolidate',n,serial=serial,reason=o.staging)
+            t._event('consolidate',n,serial=serial,reason=' · '.join(filter(None,[o.staging,packaging.description(self)])))
             if t.requires_serial:
                 self.write({'serial':False}); return self._open()
             return {'type':'ir.actions.act_window_close'}
         if self.mode!='pick': raise UserError(_('Operación no reconocida.'))
         t._check_not_deferred()
         if not self.location_id or self.location_id not in t.location_ids: raise UserError(_('Seleccione una ubicación válida del sector asignado.'))
-        n=1 if t.requires_serial else amount(self.quantity,t.unit,t.requires_serial)
+        n=1 if t.requires_serial else amount(packaging.calculate(self,line,verify=True),t.unit,t.requires_serial)
         if not 0<n<=t.remaining: raise UserError(_('Cantidad superior al saldo asignado o igual a cero.'))
         o._check_cached(line,n)
         serial=False
@@ -131,7 +159,7 @@ class PickOperation(models.TransientModel):
                 raise UserError(_('Serie ya preparada en otra tarea.')) from None
         now=fields.Datetime.now(); new=round(t.picked+n,6)
         t.sudo().write({'picked':new,'started_at':t.started_at or now,'completed_at':now if new==t.assigned else False})
-        t._event('pick',n,location=self.location_id,serial=serial)
+        t._event('pick',n,location=self.location_id,serial=serial,reason=packaging.description(self) if not t.requires_serial else None)
         if t.requires_serial:
             self.write({'serial':False}); return self._open()
         return {'type':'ir.actions.act_window_close'}

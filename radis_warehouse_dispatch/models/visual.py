@@ -1,5 +1,6 @@
 """Visual responsibility management and task-specific collection map."""
 from collections import defaultdict
+from .packaging_logic import suggestion
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 from .config import OP, SUP, ADM, require
@@ -199,6 +200,7 @@ class VisualTask(models.Model):
                 'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',
                 'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
                 'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
+                'packaging_hint': suggestion(self.remaining, self.order_line_id.sudo()._packaging_factors()) if self.unit == 'm2' and not self.requires_serial else '',
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
                 'locations': [{'id': n.id, 'code': n.code, 'name': n.name, 'path': n.full_code, 'note': n.note,

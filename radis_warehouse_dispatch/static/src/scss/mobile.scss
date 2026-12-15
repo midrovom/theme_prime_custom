@@ -33,3 +33,60 @@
     border-inline-start: 4px solid #b54708;
 }
 .radis_dashboard .radis_dashboard_attention strong { color: #b54708; }
+
+// R1.9.2: the native Kanban control panel puts always-buttons, search and
+// navigation into one flex row at desktop sizes. Five queue buttons can
+// overflow that row. Give the task view an independent, wrapping toolbar.
+// The view class is passed to the Kanban controller root by Odoo 18.
+@media screen {
+    .radis_task_queue .o_control_panel_main {
+        display: grid !important;
+        grid-template-columns: minmax(0, 1fr) auto;
+        align-items: center !important;
+    }
+    .radis_task_queue .o_control_panel_breadcrumbs {
+        grid-column: 1 / -1;
+        min-width: 0;
+        max-width: 100%;
+        height: auto !important;
+        flex-wrap: wrap;
+    }
+    .radis_task_queue .o_control_panel_main_buttons,
+    .radis_task_queue .o_control_panel_main_buttons > .d-inline-flex {
+        min-width: 0;
+        max-width: 100%;
+        flex-wrap: wrap;
+    }
+    .radis_task_queue .o_control_panel_main_buttons .radis_queue_filter {
+        min-height: 44px;
+        max-width: 100%;
+        white-space: normal;
+        overflow-wrap: anywhere;
+    }
+    .radis_task_queue .o_control_panel_actions {
+        grid-column: 1;
+        order: 1 !important;
+        min-width: 0;
+        max-width: 100%;
+        width: 100% !important;
+        justify-content: flex-start !important;
+    }
+    .radis_task_queue .o_control_panel_actions > * {
+        min-width: 0;
+        max-width: 100%;
+    }
+    .radis_task_queue .o_control_panel_navigation {
+        grid-column: 2;
+        order: 2 !important;
+        min-width: 0;
+        flex-wrap: wrap !important;
+    }
+}
+@media screen and (max-width: 991.98px) {
+    .radis_task_queue .o_control_panel_main {
+        grid-template-columns: minmax(0, 1fr);
+    }
+    .radis_task_queue .o_control_panel_navigation {
+        grid-column: 1;
+    }
+}

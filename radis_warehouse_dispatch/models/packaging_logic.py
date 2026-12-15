@@ -1,0 +1,68 @@
+"""Physical packaging is an input method, not an inventory UoM conversion."""
+from decimal import Decimal, InvalidOperation
+
+MAX = Decimal('2147483647')
+STEP = Decimal('0.000001')
+
+
+def number(value):
+    if isinstance(value, bool):
+        raise ValueError('Cantidad inválida')
+    try:
+        n = Decimal(str(value))
+        if not n.is_finite() or n < 0 or n > MAX or n != n.quantize(STEP):
+            raise ValueError('Cantidad o factor inválido: máximo seis decimales y no negativo.')
+        return n
+    except (InvalidOperation, TypeError, OverflowError):
+        raise ValueError('Cantidad o factor inválido.') from None
+
+
+def factor(value):
+    if value is None or value is False or value == '':
+        return Decimal(0)
+    try:
+        return number(value)
+    except ValueError:
+        return Decimal(0)
+
+
+def conversion(pallets, boxes, plates, extra, factors):
+    """All factors are expressed in the ERP base unit per single package.
+    Integer packaging counts, decimal loose base quantity, exact arithmetic.
+    Never silently round or count a missing conversion as zero.
+    """
+    result = number(extra)
+    for name, count, coefficient in zip(('pallets','cajas','placas'), (pallets, boxes, plates), factors):
+        n = number(count)
+        if n != n.to_integral_value():
+            raise ValueError('Ingrese un número entero de '+name+'.')
+        if n:
+            f = factor(coefficient)
+            if f <= 0:
+                raise ValueError('No existe un factor válido para '+name+'.')
+            result += n*f
+    return number(result)
+
+
+def suggestion(quantity, factors):
+    """A non-binding decomposition of the outstanding area. Not stock by package."""
+    fs = tuple(factor(x) for x in factors)
+    if not any(fs):
+        return ''
+    try:
+        remainder = number(quantity)
+    except ValueError:
+        return ''
+    if not remainder:
+        return ''
+    parts = []
+    for label, f in zip(('pallet(s)', 'caja(s)', 'placa(s)'), fs):
+        if not f:
+            continue
+        count = int(remainder // f)
+        remainder -= count*f
+        if count:
+            parts.append(f'{count} {label}')
+    if remainder:
+        parts.append(f'{format(remainder.normalize(), "f")} m² sueltos')
+    return ' + '.join(parts)

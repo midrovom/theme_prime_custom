@@ -137,11 +137,11 @@ class PickOrder(models.Model):
             if t.picked < t.assigned and not t.deferred: load[t.user_id.id]+=1
         return load
 
-    def _make_task(self,line,qty,pair,excluded=(),schedule=None):
+    def _make_task(self,line,qty,pair,excluded=(),schedule=None,packaging_note=None):
         task=self.env['radis.pick.task'].sudo().create({'order_id':self.id,'order_line_id':line.id,'assigned':qty,
             'sector_id':pair[0] if pair else False,'user_id':pair[1] if pair else False,'initial_assigned':qty,
             'excluded_sector_ids':[fields.Command.set(list(excluded))], 'assigned_at':fields.Datetime.now(), **(schedule or {})})
-        task._event('assigned',0,reason='Asignación automática' if pair else 'Sin sector/responsable disponible')
+        task._event('assigned',0,reason=' · '.join(filter(None,[('Asignación automática' if pair else 'Sin sector/responsable disponible'),packaging_note])))
         return task
 
     def action_publish_selected(self):

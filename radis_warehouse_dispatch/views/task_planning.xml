@@ -3,9 +3,19 @@
   <field name="name">radis.pick.allocate.wizard.form</field><field name="model">radis.pick.allocate.wizard</field>
   <field name="arch" type="xml"><form string="Distribuir preparación" class="radis_dispatch_mobile_form">
    <div class="alert alert-info">Agregue cantidades por fecha, sector y responsable. Solo se redistribuye lo que aún no se ha recogido. Los sectores disponibles contienen el SKU y sus responsables deben estar autorizados en la bodega.</div>
-   <group><group><field name="line_id" invisible="1"/><field name="task_id" invisible="1"/><field name="sku"/><field name="product_id"/><field name="unit"/><field name="planned"/><field name="allocated"/><field name="limit" invisible="task_id"/><field name="remaining" invisible="not task_id"/></group>
-   <group><field name="mode" readonly="not task_id"/><field name="quantity" invisible="mode == 'schedule'" required="mode != 'schedule'"/><field name="task_date" invisible="mode == 'unallocate'" required="mode != 'unallocate'"/><field name="task_priority" invisible="mode == 'unallocate'"/><field name="allowed_sector_ids" invisible="1"/><field name="allowed_user_ids" invisible="1"/><field name="sector_id" domain="[('id','in',allowed_sector_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')"/><field name="user_id" domain="[('id','in',allowed_user_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')"/><field name="reason" invisible="mode not in ('split','unallocate')" required="mode == 'unallocate'"/></group></group>
-   <p class="text-muted">Sector y responsable vacíos: asignación automática entre los candidatos elegibles. En borrador, la cantidad no distribuida se asignará automáticamente al publicar. Liberar saldo de una tarea no registra despacho ni cancela el saldo ERP.</p>
+   <group><group><field name="line_id" invisible="1"/><field name="task_id" invisible="1"/><field name="sku"/><field name="product_id"/><field name="unit"/><field name="requires_serial" invisible="1"/><field name="pending"/><field name="planned"/><field name="allocated"/><field name="limit" invisible="task_id or mode == 'plan'"/><field name="remaining" invisible="not task_id"/></group>
+   <group><field name="mode" readonly="not task_id"/><field name="quantity_mode" invisible="mode == 'schedule' or unit != 'm2' or requires_serial" widget="radio"/>
+<field name="quantity" invisible="mode == 'schedule' or quantity_mode == 'packages'"/>
+<field name="task_date" invisible="mode in ('unallocate','plan')" required="mode not in ('unallocate','plan')"/><field name="task_priority" invisible="mode in ('unallocate','plan')"/><field name="allowed_sector_ids" invisible="1"/><field name="allowed_user_ids" invisible="1"/><field name="sector_id" domain="[('id','in',allowed_sector_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')"/><field name="user_id" domain="[('id','in',allowed_user_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')"/><field name="reason" invisible="mode not in ('split','unallocate')" required="mode == 'unallocate'"/></group></group>
+   <group col="2" string="Equivalencias por SKU (m²)" invisible="mode == 'schedule' or unit != 'm2' or requires_serial or quantity_mode != 'packages'">
+ <field name="pack_pallet_factor"/><field name="pack_pallets" readonly="pack_pallet_factor &lt;= 0"/>
+ <field name="pack_box_factor"/><field name="pack_boxes" readonly="pack_box_factor &lt;= 0"/>
+ <field name="pack_plate_factor"/><field name="pack_plates" readonly="pack_plate_factor &lt;= 0"/>
+ <field name="pack_extra"/><field name="pack_total" class="fw-bold"/>
+ <field name="pack_error" invisible="not pack_error" class="text-danger"/>
+ <div colspan="2" class="text-muted">Ingrese solo cajas y placas adicionales a los pallets completos. Un factor cero significa que la equivalencia no está configurada. El total se valida en m² al guardar.</div>
+</group>
+<p class="text-muted">Sector y responsable vacíos: asignación automática entre los candidatos elegibles. En borrador, la cantidad no distribuida se asignará automáticamente al publicar. Liberar saldo de una tarea no registra despacho ni cancela el saldo ERP.</p>
    <footer><button name="action_apply" type="object" string="Guardar y volver al pedido" class="oe_highlight"/><button name="action_add_another" type="object" string="Guardar y agregar otra" invisible="mode != 'add' or task_id"/><button string="Cancelar" special="cancel"/></footer>
   </form></field>
  </record>
