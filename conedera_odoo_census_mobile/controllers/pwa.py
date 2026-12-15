@@ -338,6 +338,25 @@ class ConederaFieldAppController(http.Controller):
         partner.action_finish_census_edit()
         return self._partner_status(partner)
 
+    def _pwa_number_format(self):
+        # Solo configuración pública de formato, no datos de otros usuarios.
+        # Usar el idioma del usuario, no la configuración regional del navegador.
+        code = request.env.user.lang or request.env.lang or "en_US"
+        lang = request.env["res.lang"].sudo().search([("code", "=", code)], limit=1)
+        if not lang:
+            return {"decimal_point": ".", "thousands_sep": ",", "grouping": [3, 0]}
+        try:
+            grouping = json.loads(lang.grouping or "[]")
+            if not isinstance(grouping, list) or not all(type(n) is int for n in grouping):
+                grouping = [3, 0]
+        except (ValueError, TypeError):
+            grouping = [3, 0]
+        return {
+            "decimal_point": lang.decimal_point or ".",
+            "thousands_sep": lang.thousands_sep or "",
+            "grouping": grouping,
+        }
+
     @http.route(["/catastro/app/bootstrap", "/conedera/app/bootstrap"], type="json", auth="user", methods=["POST"], readonly=True)
     def bootstrap(self):
         retail_role = request.env.user.has_group("conedera_odoo_census_mobile.group_quote_retail")
@@ -389,7 +408,8 @@ class ConederaFieldAppController(http.Controller):
                 "quote_update": request.env["sale.order"].check_access_rights("write", raise_exception=False),
                 "quote_negotiable_price_supported": "negotiable_price" in request.env["sale.order.line"]._fields,
                 "quote_can_negotiate": self._quote_can_negotiate(),
-                "pwa_server_version": "18.0.1.5.37",
+                "pwa_server_version": "18.0.1.5.38",
+                "number_format": self._pwa_number_format(),
                 "quote_retail_visible_warehouse_ids": (self._retail_visible_warehouse_ids() if retail_role else []),
                 "census_role": census_role,
                 "quote_retail_role": retail_role,

@@ -1,4 +1,4 @@
-const APP_VERSION = "18.0.1.5.37";
+const APP_VERSION = "18.0.1.5.38";
 const DB_NAME = "conedera-field-app";
 const STORE_META = "meta";
 const STORE_PARTNERS = "partners";
@@ -147,8 +147,51 @@ function relationId(value) {
   if (Array.isArray(value)) return value[0] || null;
   return typeof value === "number" ? value : null;
 }
-function money(value) {
-  return new Intl.NumberFormat("es-EC", { minimumFractionDigits: 2, maximumFractionDigits: 2 }).format(Number(value || 0));
+// Intl solo redondea y produce dígitos canónicos; los separadores provienen
+// de Odoo. Las capacidades ya se conservan en IndexedDB con el bootstrap.
+const DEFAULT_NUMBER_FORMAT = {decimal_point: '.', thousands_sep: ',', grouping: [3, 0]};
+const MONEY_DIGITS = new Intl.NumberFormat('en-US', {useGrouping:false, minimumFractionDigits:2, maximumFractionDigits:2});
+const VARIABLE_DIGITS = new Intl.NumberFormat('en-US', {useGrouping:false, maximumFractionDigits:20});
+function pwaNumberFormat() {
+  const config=state.meta?.capabilities?.number_format;
+  if(!config || typeof config!=='object')return DEFAULT_NUMBER_FORMAT;
+  // Los importes se interpolan en HTML; no aceptar separadores con marcado.
+  const safeSeparator=(value,fallback,empty=false)=>typeof value==='string' && (empty||value.length>0) && value.length<=8 && !/[<>&"'0-9]/.test(value)?value:fallback;
+  const decimal=safeSeparator(config.decimal_point,'.');
+  const thousands=safeSeparator(config.thousands_sep,',',true);
+  return {decimal_point:decimal, thousands_sep:thousands===decimal?'':thousands,
+    grouping:Array.isArray(config.grouping)?config.grouping:[3,0]};
+}
+function groupNumberDigits(digits, separator, grouping) {
+  if(!separator || !grouping.length)return digits;
+  const groups=[];
+  let remaining=digits, previous=0, index=0;
+  while(remaining.length && index<grouping.length){
+    const step=grouping[index];
+    const size=step===0?previous:step;
+    // 0 repite el grupo anterior; -1/127 o fin de lista dejan el resto intacto.
+    if(!Number.isInteger(size)||size<=0||size>=127||remaining.length<=size)break;
+    groups.unshift(remaining.slice(-size));
+    remaining=remaining.slice(0,-size);
+    previous=size;
+    if(step!==0)index++;
+  }
+  if(remaining)groups.unshift(remaining);
+  return groups.join(separator);
+}
+function formatPwaNumber(value, formatter) {
+  const config=pwaNumberFormat();
+  return formatter.formatToParts(Number(value || 0)).map(part=>{
+    if(part.type==='integer')return groupNumberDigits(part.value,config.thousands_sep,config.grouping);
+    if(part.type==='decimal')return config.decimal_point;
+    return part.value;
+  }).join('');
+}
+function money(value) { return formatPwaNumber(value,MONEY_DIGITS); }
+function displayNumber(value) { return formatPwaNumber(value,VARIABLE_DIGITS); }
+function numericInputLanguage() {
+  // Sugerencia para controles nativos; algunos teclados siguen el idioma del SO.
+  return pwaNumberFormat().decimal_point===','?'es-EC':'en-US';
 }
 function dateText(value) {
   if (!value) return "";
@@ -855,10 +898,10 @@ function renderQuoteResults() {
       ${warehousesMarkup}
       ${locationMarkup}
       ${promoPicker}
-      ${added&&chosenOffer&&state.meta?.capabilities?.quote_promo_flexible_supported?`<label class="shop-promo-grant"><span>Descuento a ofrecer (máximo ${money(chosenOffer.discount)}%)</span><input type="number" inputmode="decimal" min="0" max="${Number(chosenOffer.discount)}" step="0.1" value="${esc(added.promo_offered_percent??chosenOffer.discount)}" data-quote-promo-percent="${p.id}" aria-label="Porcentaje de descuento a ofrecer en ${esc(p.name)}" /></label>`:''}
+      ${added&&chosenOffer&&state.meta?.capabilities?.quote_promo_flexible_supported?`<label class="shop-promo-grant"><span>Descuento a ofrecer (máximo ${money(chosenOffer.discount)}%)</span><input type="number" inputmode="decimal" lang="${numericInputLanguage()}" min="0" max="${Number(chosenOffer.discount)}" step="0.1" value="${esc(added.promo_offered_percent??chosenOffer.discount)}" data-quote-promo-percent="${p.id}" aria-label="Porcentaje de descuento a ofrecer en ${esc(p.name)}" /></label>`:''}
       <p class="shop-price-footnote">${priceFootnote}</p>
       <div class="shop-product-actions">
-        <label class="shop-qty">Cantidad<input type="number" data-quote-search-qty="${p.id}" step="any" min="0.001" max="100000" inputmode="decimal" value="${esc(added?.qty??1)}" aria-label="Cantidad de ${esc(p.name)}"/></label>
+        <label class="shop-qty">Cantidad<input type="number" data-quote-search-qty="${p.id}" step="any" min="0.001" max="100000" inputmode="decimal" lang="${numericInputLanguage()}" value="${esc(added?.qty??1)}" aria-label="Cantidad de ${esc(p.name)}"/></label>
         <button type="button" class="btn ${added?'btn-secondary shop-added-btn':'btn-primary'} shop-add" data-action="quote-toggle-product" data-id="${p.id}" aria-pressed="${!!added}" ${noSelectedStock&&!added?'disabled title="Sin stock en bodega seleccionada"':''}>${added?'✓ Agregado · quitar':noSelectedStock?'Sin stock para cotizar':'＋ Añadir'}</button>
       </div>
     </article>`;
@@ -885,7 +928,7 @@ function quoteLinePriceMarkup(line) {
     const amount=price!==null?`${esc(line.currency||'')} ${money(price)}`:'Actualizando precio…';
     return `<div class="quote-price-info" data-quote-price-info="${line.id}"><span>${payment?esc(payment.name):'Precio de lista'} · impuestos incluidos${offer?' · 🎁 promoción':''}: <strong>${amount}</strong></span><span>${quoteStock(line)}</span></div>`;
   }
-  return `<div class="quote-price-info" data-quote-price-info="${line.id}"><span>${quoteListPrice(line)} <small>para ${esc(line.qty)} ${esc(line.uom||'')} · lista ${esc(line.pricelist||'sin confirmar')}</small></span><span>${quoteStock(line)}</span></div>`;
+  return `<div class="quote-price-info" data-quote-price-info="${line.id}"><span>${quoteListPrice(line)} <small>para ${displayNumber(line.qty)} ${esc(line.uom||'')} · lista ${esc(line.pricelist||'sin confirmar')}</small></span><span>${quoteStock(line)}</span></div>`;
 }
 function selectedQuotePaymentOption(){
   return (state.meta?.capabilities?.quote_payment_options||[]).find(x=>Number(x.id)===Number(state.quotePaymentOptionId))||null;
@@ -918,9 +961,9 @@ function quoteLinesMarkup() {
       ${(state.quotePromoOffers[line.id]||[]).map(offer=>`<option value="${Number(offer.id)}" ${Number(line.promo_reward_id)===Number(offer.id)?'selected':''}>${esc(offer.name)} · ${money(offer.discount)}% descuento</option>`).join('')}
       </select></div>` : ''}
     ${state.meta?.capabilities?.quote_promo_flexible_supported && Number(line.promo_reward_id) ?
-        `<label class="quote-promo-grant">Descuento ofrecido (máx. ${money((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}%)<input type="number" inputmode="decimal" min="0" max="${Number((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" step="0.1" value="${esc(line.promo_offered_percent??(state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" data-quote-promo-percent="${line.id}" /></label>`:''}</div>
-    <div class="quote-line-controls"><label>Cantidad<input type="number" inputmode="decimal" min="0.001" max="100000" step="any" value="${esc(line.qty)}" data-quote-qty="${line.id}" required/></label>
-    ${canNegotiateQuote()?`<label>Precio negociado (negotiable_price) · ${esc(line.currency||'moneda de lista')}<input type="number" data-quote-negotiable="${line.id}" inputmode="decimal" min="0" max="1000000000" step="any" placeholder="Sin negociar" value="${esc(line.negotiable_price??'')}" /></label>`:''}
+        `<label class="quote-promo-grant">Descuento ofrecido (máx. ${money((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}%)<input type="number" inputmode="decimal" lang="${numericInputLanguage()}" min="0" max="${Number((state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" step="0.1" value="${esc(line.promo_offered_percent??(state.quotePromoOffers[line.id]||[]).find(x=>Number(x.id)===Number(line.promo_reward_id))?.discount??0)}" data-quote-promo-percent="${line.id}" /></label>`:''}</div>
+    <div class="quote-line-controls"><label>Cantidad<input type="number" inputmode="decimal" lang="${numericInputLanguage()}" min="0.001" max="100000" step="any" value="${esc(line.qty)}" data-quote-qty="${line.id}" required/></label>
+    ${canNegotiateQuote()?`<label>Precio negociado (negotiable_price) · ${esc(line.currency||'moneda de lista')}<input type="number" data-quote-negotiable="${line.id}" inputmode="decimal" lang="${numericInputLanguage()}" min="0" max="1000000000" step="any" placeholder="Sin negociar" value="${esc(line.negotiable_price??'')}" /></label>`:''}
     ${showNegotiatedTotals()&&canNegotiateQuote()?`<div class="small" data-negotiated-line-total="${Number(line.id)}">Total negociado sin impuestos: <b>${negotiatedLineLabel(line)}</b></div>`:''}
     <button type="button" class="icon-btn quote-remove" title="Quitar producto" aria-label="Quitar ${esc(line.name)}" data-action="quote-remove-product" data-id="${line.id}">×</button></div></div>`).join(''):
     `<div class="empty"><b>Sin productos</b>Busque y seleccione varios productos para esta cotización.</div>`;
@@ -1183,7 +1226,7 @@ function renderQuoteDetail() {
   const q=state.quoteDetail;
   if (!q) {state.page="quote";return renderQuote();}
   const body=`<div class="quote-layout"><section class="form-card"><div class="row space"><div><div class="eyebrow">Cotización</div><h2>${esc(q.name)}</h2><div class="card-sub">${esc(q.partner_name)} · ${esc(q.company_name)} · ${esc(dateText(q.date_order))}</div></div><span class="chip">${esc(q.state)}</span></div>
-    <div class="section-title">Detalle de productos</div>${q.lines.map(l=>`<div class="quote-detail-line"><div><strong>${l.promo_reward_id?'🎁 ':''}${esc(l.product_name||l.name)}</strong>${l.promo_reward_id?`<div class="shop-promo-gift">Descuento de promoción: ${esc(l.promo_name||'Loyalty')}</div>`:''}<div class="small">${esc(l.qty)} ${esc(l.uom)} × ${esc(q.currency)} ${money(l.price_unit)}${l.discount?` · descuento ${esc(l.discount)}%`:""}${l.negotiable_price!==null&&l.negotiable_price!==undefined?` · negociable: ${esc(q.currency)} ${money(l.negotiable_price)}`:''}</div>${savedNegotiatedLineMarkup(q,l)}</div><strong>${esc(q.currency)} ${money(l.subtotal)}</strong></div>`).join("")}
+    <div class="section-title">Detalle de productos</div>${q.lines.map(l=>`<div class="quote-detail-line"><div><strong>${l.promo_reward_id?'🎁 ':''}${esc(l.product_name||l.name)}</strong>${l.promo_reward_id?`<div class="shop-promo-gift">Descuento de promoción: ${esc(l.promo_name||'Loyalty')}</div>`:''}<div class="small">${displayNumber(l.qty)} ${esc(l.uom)} × ${esc(q.currency)} ${money(l.price_unit)}${l.discount?` · descuento ${displayNumber(l.discount)}%`:""}${l.negotiable_price!==null&&l.negotiable_price!==undefined?` · negociable: ${esc(q.currency)} ${money(l.negotiable_price)}`:''}</div>${savedNegotiatedLineMarkup(q,l)}</div><strong>${esc(q.currency)} ${money(l.subtotal)}</strong></div>`).join("")}
     <div class="quote-total">${savedNegotiatedTotalMarkup(q)}<div><span>Subtotal</span><strong>${esc(q.currency)} ${money(q.amount_untaxed)}</strong></div><div><span>Impuestos</span><strong>${esc(q.currency)} ${money(q.amount_tax)}</strong></div><div class="grand"><span>Total</span><strong>${esc(q.currency)} ${money(q.amount_total)}</strong></div></div>
     <div class="status-banner">Condición de pago: ${esc(q.payment_option||'Estándar')} . Promociones incluidas en el total cuando correspondan.</div>
     ${q.state==='draft'&&q.loyalty_enabled&&!state.meta?.capabilities?.quote_product_promotions_supported?`<div class="loyalty-tools"><h3>Promociones y recompensas Loyalty</h3><div class="field"><label>Código promocional</label><input id="quote-detail-coupon" placeholder="Cupón o código descuento"/></div><div class="row"><button type="button" class="btn btn-outline" data-action="quote-apply-code">Aplicar código</button><button type="button" class="btn btn-outline" data-action="quote-update-rewards">Consultar recompensas</button></div>${(q.loyalty_rewards||[]).length?`<div class="quote-rewards">${q.loyalty_rewards.map(r=>`<div class="quote-reward"><strong>${esc(r.name)}</strong>${r.multi_product?`<select data-loyalty-product="${r.id}">${(r.products||[]).map(pr=>`<option value="${pr.id}">${esc(pr.name)}</option>`).join('')}</select>`:''}<button type="button" class="btn btn-secondary" data-action="quote-apply-reward" data-id="${r.id}">Aplicar recompensa</button></div>`).join('')}</div>`:'<p class="small">No hay recompensas reclamables en este momento; los descuentos automáticos se reflejan en el detalle del pedido.</p>'}</div>`:''}
@@ -1390,7 +1433,7 @@ function renderNewCatastro() {
   state.candidateSelected = null;
   state.candidateMatches=[];
   const body = `<form id="catastro-form" novalidate>
-    <section class="form-card"><h2>1. Identificación y búsqueda de cliente</h2><div class="field"><label>Buscar por nombre, cédula o RUC</label><input id="lookup-field" name="lookup_query" autocomplete="off" placeholder="Empiece a escribir para ver coincidencias" /></div><div id="lookup-results" role="status" aria-live="polite" class="lookup-results"></div><input type="hidden" name="selected_partner_id" value=""/><div class="field"><label>RUC / cédula *</label><input name="vat" autocomplete="off" inputmode="numeric"/></div><div class="field"><label>Razón social / cliente *</label><input name="name"/></div><div class="field"><label>Nombre comercial / local *</label><input name="commercial_name"/></div><div class="field"><label>Número de tiendas *</label><input name="store_count" type="number" min="0" inputmode="numeric"/></div><div class="field"><label>CAPA / capacidad de compra *</label><input name="capa" type="number" step="0.01" min="0" inputmode="decimal"/></div></section>
+    <section class="form-card"><h2>1. Identificación y búsqueda de cliente</h2><div class="field"><label>Buscar por nombre, cédula o RUC</label><input id="lookup-field" name="lookup_query" autocomplete="off" placeholder="Empiece a escribir para ver coincidencias" /></div><div id="lookup-results" role="status" aria-live="polite" class="lookup-results"></div><input type="hidden" name="selected_partner_id" value=""/><div class="field"><label>RUC / cédula *</label><input name="vat" autocomplete="off" inputmode="numeric"/></div><div class="field"><label>Razón social / cliente *</label><input name="name"/></div><div class="field"><label>Nombre comercial / local *</label><input name="commercial_name"/></div><div class="field"><label>Número de tiendas *</label><input name="store_count" type="number" min="0" inputmode="numeric"/></div><div class="field"><label>CAPA / capacidad de compra *</label><input name="capa" type="number" step="0.01" min="0" inputmode="decimal" lang="${numericInputLanguage()}"/></div></section>
     <section class="form-card"><h2>2. Contactos *</h2><div class="field"><label>Nombre del dueño</label><input name="owner_contact_name"/></div><div class="field"><label>Teléfono del dueño</label><input name="owner_phone" inputmode="tel"/></div><div class="field"><label>Contacto comercial</label><input name="commercial_contact_name"/></div><div class="field"><label>Teléfono</label><input name="phone" inputmode="tel"/></div><div class="field"><label>Móvil / WhatsApp</label><input name="mobile" inputmode="tel"/></div><div class="field"><label>Email</label><input name="email" type="email" inputmode="email"/></div></section>
     <section class="form-card"><h2>3. Ubicación *</h2><div class="field"><label>Dirección</label><input name="street"/></div><div class="field"><label>Ciudad</label><input name="city"/></div><div class="field"><label>Especialidad / detalle</label><textarea name="business_description"></textarea></div><div class="row"><button type="button" class="btn btn-secondary" data-action="capture-gps">⌖ Capturar GPS del local</button><span data-gps-preview class="small">Opcional · requiere HTTPS</span></div><input type="hidden" name="census_gps_payload"/></section>
     <section class="form-card"><h2>4. Clasificación *</h2><div class="field"><label>Equipo comercial</label><select name="team_id"><option value="">Asignación automática</option>${state.catalog.teams.filter(t=>!relationId(t.company_id)||relationId(t.company_id)===state.meta?.user?.company_id).map(t=>`<option value="${t.id}" ${t.id===state.meta?.user?.team_id?"selected":""}>${esc(t.name)}</option>`).join("")}</select></div>${selectOptions("Canal comercial",[["wholesaler","Mayorista"],["reseller","Revendedor / distribuidor"],["retail","Tienda al detalle"],["mixed","Mixto"],["other","Otro"]])}<div class="field"><label>Tipo(s) de negocio</label>${catalogChecks("business_type_ids",state.catalog.business_types)}</div><h2>Marcas de celulares <span class="small">(opcional)</span></h2>${catalogChecks("mobile_brand_ids",state.catalog.mobile_brands)}</section>
@@ -1411,7 +1454,7 @@ function renderEditCatastro() {
   if (!truthy(p.census_can_edit_master)) { state.page="detail"; return renderDetail(); }
   const val=(name)=>esc(p[name]||"");
   const body = `<form id="catastro-edit-form" novalidate>
-    <section class="form-card"><h2>Datos del catastro</h2><div class="status-banner warn">Los cambios se validan en Odoo al sincronizar. Si la autorización vence, no se aplicarán modificaciones protegidas.</div><div class="field"><label>RUC / cédula</label><input name="vat" value="${val("vat")}"/></div><div class="field"><label>Razón social / cliente</label><input name="name" value="${val("name")}"/></div><div class="field"><label>Nombre comercial</label><input name="commercial_name" value="${val("commercial_name")}"/></div><div class="row"><div class="field" style="flex:1"><label>Número de tiendas</label><input name="store_count" type="number" min="0" value="${p.census_store_count||0}"/></div><div class="field" style="flex:1"><label>CAPA</label><input name="capa" type="number" min="0" step="0.01" value="${p.capa||0}"/></div></div></section>
+    <section class="form-card"><h2>Datos del catastro</h2><div class="status-banner warn">Los cambios se validan en Odoo al sincronizar. Si la autorización vence, no se aplicarán modificaciones protegidas.</div><div class="field"><label>RUC / cédula</label><input name="vat" value="${val("vat")}"/></div><div class="field"><label>Razón social / cliente</label><input name="name" value="${val("name")}"/></div><div class="field"><label>Nombre comercial</label><input name="commercial_name" value="${val("commercial_name")}"/></div><div class="row"><div class="field" style="flex:1"><label>Número de tiendas</label><input name="store_count" type="number" min="0" value="${p.census_store_count||0}"/></div><div class="field" style="flex:1"><label>CAPA</label><input name="capa" type="number" min="0" step="0.01" inputmode="decimal" lang="${numericInputLanguage()}" value="${p.capa||0}"/></div></div></section>
     <section class="form-card"><h2>Contacto</h2>${["owner_contact_name","owner_phone","commercial_contact_name","phone","mobile","email","street","city","business_description"].map(name=>`<div class="field"><label>${esc(({owner_contact_name:"Dueño",owner_phone:"Teléfono del dueño",commercial_contact_name:"Contacto comercial",phone:"Teléfono",mobile:"Móvil",email:"Email",street:"Dirección",city:"Ciudad",business_description:"Especialidad"})[name])}</label><input name="${name}" value="${val(name)}"/></div>`).join("")}</section>
     <section class="form-card"><div class="row"><button type="button" class="btn btn-secondary" data-action="capture-gps">⌖ Actualizar GPS del local</button><span data-gps-preview class="small">Opcional</span></div><input type="hidden" name="census_gps_payload"/></section><section class="form-card"><h2>Clasificación comercial</h2>${selectOptions("Canal comercial",[["wholesaler","Mayorista"],["reseller","Revendedor"],["retail","Detalle"],["mixed","Mixto"],["other","Otro"]],p.customer_segment||"")}<div class="field"><label>Tipos de negocio</label>${catalogChecks("business_type_ids",state.catalog.business_types,p.business_type_ids||[])}</div><div class="field"><label>Marcas de celulares</label>${catalogChecks("mobile_brand_ids",state.catalog.mobile_brands,p.mobile_brand_ids||[])}</div></section>
     ${hoursEditor(p.opening_hours||[])}<div id="form-validation" role="alert"></div>
