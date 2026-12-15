@@ -161,7 +161,7 @@ class VisualNode(models.Model):
             t.sudo().write({'assigned': retained, 'deferred':False})
             if t.picked and not t.remaining and not t.completed_at:
                 t.sudo().write({'completed_at': fields.Datetime.now(), 'consolidated_at': fields.Datetime.now() if t.consolidated == t.assigned else False})
-            new = o._make_task(line, qty, pair, t.excluded_sector_ids.ids)
+            new = o._make_task(line, qty, pair, t.excluded_sector_ids.ids,schedule={'task_date':t.task_date,'task_priority':t.task_priority})
             if was_deferred:
                 new.write({'deferred':True,'deferred_reason':t.deferred_reason})
                 new._event('deferred',qty,reason=t.deferred_reason)

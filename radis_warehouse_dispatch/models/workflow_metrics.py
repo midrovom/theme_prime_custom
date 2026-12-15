@@ -25,7 +25,7 @@ def preparation_sessions(events, start=None, end=None):
                 if anchor is not None:
                     minutes += max(0, (when - anchor).total_seconds() / 60)
             anchor = when
-        elif kind in ('deferred', 'resumed', 'transfer', 'shortage', 'closed_pending', 'corrected'):
+        elif kind in ('deferred', 'resumed', 'transfer', 'shortage', 'closed_pending', 'corrected', 'unallocated'):
             anchor = None
     return minutes, picks
 

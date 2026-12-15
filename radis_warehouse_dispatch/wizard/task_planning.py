@@ -1,0 +1,144 @@
+from odoo import api, fields, models, _
+from odoo.exceptions import UserError, AccessError
+from ..models.config import SUP, require
+from ..models.planning import amount, form
+from ..models.workflow import local_today, window
+from ..models import planning_logic as pl
+from .operations import open_wizard
+
+PRIORITIES=[('0','Normal'),('1','Alta'),('2','Urgente')]
+
+
+class AllocateTask(models.TransientModel):
+    _name='radis.pick.allocate.wizard'
+    _description='Distribuir preparación por sector, fecha y responsable'
+    line_id=fields.Many2one('radis.pick.order.line',required=True,readonly=True)
+    task_id=fields.Many2one('radis.pick.task',readonly=True)
+    mode=fields.Selection([('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
+    quantity=fields.Float('Cantidad de la nueva tarea / saldo a liberar',digits=(18,6))
+    task_date=fields.Date('Fecha de preparación',default=lambda s:local_today())
+    task_priority=fields.Selection(PRIORITIES,string='Prioridad',default='0')
+    sector_id=fields.Many2one('radis.warehouse.node',string='Sector')
+    user_id=fields.Many2one('res.users',string='Responsable')
+    reason=fields.Text('Motivo')
+    allowed_sector_ids=fields.Many2many('radis.warehouse.node',compute='_allowed')
+    allowed_user_ids=fields.Many2many('res.users',compute='_allowed')
+    sku=fields.Char(related='line_id.sku')
+    product_id=fields.Many2one(related='line_id.product_id')
+    unit=fields.Selection(related='line_id.unit')
+    planned=fields.Float(related='line_id.planned')
+    allocated=fields.Float(related='line_id.allocated')
+    remaining=fields.Float(related='task_id.remaining')
+    limit=fields.Float('Saldo disponible para agregar',compute='_limit',digits=(18,6))
+
+    @api.depends('line_id','task_id','mode')
+    def _limit(self):
+        for w in self:
+            w.limit=0
+            if w.line_id and not w.task_id:
+                w.line_id.order_id._guard()
+                w.limit=w.line_id._allocation_limit()
+
+    @api.depends('line_id','sector_id')
+    def _allowed(self):
+        for w in self:
+            pairs=[]
+            if w.line_id:
+                w.line_id.order_id._guard()
+                pairs=w.line_id.order_id._candidates(w.line_id)
+            w.allowed_sector_ids=[fields.Command.set(sorted({s for s,u in pairs}))]
+            w.allowed_user_ids=[fields.Command.set(sorted({u for s,u in pairs if s==w.sector_id.id}))]
+
+    @api.onchange('sector_id')
+    def _change_sector(self):
+        if self.user_id and self.user_id not in self.allowed_user_ids: self.user_id=False
+
+    def _apply(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read')
+        line=self.line_id; line.check_access('read'); o=line.order_id; o._guard(); o._lock()
+        if o.state not in ('draft','active') or o.current_dispatch_id.state not in ('preparing','ready','confirmed'):
+            raise UserError(_('Orden cerrada o salida ERP sin resolver.'))
+        t=self.task_id
+        if t:
+            t.check_access('read')
+            if t.order_line_id!=line or t.remaining<=0 or self.mode=='add': raise AccessError(_('Tarea o modo incorrecto.'))
+        elif self.mode!='add': raise AccessError(_('Seleccione una tarea existente.'))
+        if self.mode=='schedule':
+            t._set_individual_schedule(self.task_date,self.task_priority); return o
+        n=amount(self.quantity,line.unit,line.requires_serial)
+        if n<=0: raise UserError(_('Ingrese una cantidad positiva.'))
+        if t and (t.deferred or n>t.remaining): raise UserError(_('Solo se divide saldo no recogido y no aplazado. Reactive primero si corresponde.'))
+        if self.mode=='unallocate':
+            if not (self.reason or '').strip(): raise UserError(_('Indique el motivo para liberar el saldo.'))
+            self._reduce_task(t,n)
+            if o.state=='active': line.sudo().write({'planned':round(line.planned-n,6)})
+            t._event('unallocated',n,reason=self.reason)
+            return o
+        if self.mode not in ('add','split'): raise UserError(_('Operación no reconocida.'))
+        if not self.task_date or self.task_date<local_today(): raise UserError(_('Seleccione hoy o una fecha futura.'))
+        if self.mode=='add' and n>line._allocation_limit(): raise UserError(_('La cantidad excede el saldo libre de planificación. Actualice los pendientes.'))
+        candidates=o._candidates(line)
+        if self.sector_id: candidates=[pair for pair in candidates if pair[0]==self.sector_id.id]
+        if self.user_id:
+            if not self.sector_id: raise UserError(_('Seleccione el sector del responsable.'))
+            candidates=[pair for pair in candidates if pair[1]==self.user_id.id]
+        pair=pl.choose(candidates,o._load())
+        if not pair: raise UserError(_('No hay sector y responsable elegible para este producto y bodega.'))
+        if t:
+            self._reduce_task(t,n)
+        new=o._make_task(line,n,pair,schedule={'task_date':self.task_date,'task_priority':self.task_priority or '0'})
+        if t: t._event('transfer',n,reason='División manual → tarea %s. %s'%(new.id,self.reason or ''))
+        elif o.state=='active': line.sudo().write({'planned':round(line.planned+n,6)})
+        return o
+
+    def _reduce_task(self,t,n):
+        retained=round(t.assigned-n,6)
+        vals={'assigned':retained}
+        if t.picked and retained==t.picked and not t.completed_at:
+            now=fields.Datetime.now()
+            vals.update(completed_at=now,consolidated_at=now if t.consolidated==retained else False)
+        t.sudo().write(vals)
+
+    def action_apply(self):
+        return form(self._apply())
+
+    def action_add_another(self):
+        self.ensure_one()
+        if self.mode!='add' or self.task_id: raise UserError(_('Solo para agregar tareas.'))
+        self._apply()
+        limit=self.line_id._allocation_limit()
+        if limit<=0: return form(self.line_id.order_id)
+        return open_wizard(self.create({'line_id':self.line_id.id,'mode':'add','quantity':limit,'task_date':self.task_date,'task_priority':self.task_priority}))
+
+
+class TaskSchedule(models.TransientModel):
+    _name='radis.pick.task.schedule'
+    _description='Programación masiva de tareas pendientes'
+    task_ids=fields.Many2many('radis.pick.task',required=True,readonly=True)
+    task_date=fields.Date('Fecha de preparación',required=True,default=lambda s:local_today())
+    task_priority=fields.Selection(PRIORITIES,string='Prioridad (vacío conserva la actual)')
+
+    def action_apply(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read')
+        if not self.task_ids: raise UserError(_('Seleccione tareas.'))
+        for t in self.task_ids.sorted(lambda t:(t.company_id.id,t.order_id.id,t.id)):
+            t._set_individual_schedule(self.task_date,self.task_priority)
+        return window(self.task_ids,'Tareas programadas')
+
+
+class SelectRelease(models.TransientModel):
+    _name='radis.pick.release.select'
+    _description='Elegir tareas consolidadas para esta salida'
+    order_id=fields.Many2one('radis.pick.order',required=True,readonly=True)
+    task_ids=fields.Many2many('radis.pick.task','radis_pick_release_select_task_rel','wizard_id','task_id',string='Incluir en esta salida',required=True)
+    available_task_ids=fields.Many2many('radis.pick.task','radis_pick_release_select_available_rel','wizard_id','task_id',compute='_available')
+
+    @api.depends('order_id')
+    def _available(self):
+        for w in self:
+            if w.order_id: w.order_id._guard()
+            w.available_task_ids=w.order_id.task_ids.filtered(lambda t:t.consolidated>t.released)
+
+    def action_apply(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.order_id._guard()
+        return self.order_id.action_release(task_ids=self.task_ids.ids)

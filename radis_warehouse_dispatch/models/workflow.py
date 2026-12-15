@@ -59,7 +59,7 @@ class DispatchWorkflow(models.Model):
 class OrderWorkflow(models.Model):
     _inherit = 'radis.pick.order'
     scheduled_start = fields.Date('Día programado de preparación', index=True,
-        help='Opcional. Las tareas se publican ahora, pero no se permite recoger antes de este día (hora Ecuador).')
+        help='Fecha por defecto de las tareas. Se permite adelantar la recogida sin cambiar la salida prevista.')
     planned_departure = fields.Date('Día previsto de salida', index=True, help='Opcional. Se propone al programar transporte; no genera guía ni autoriza salida.')
     pending_consolidation_count = fields.Integer('Tareas por consolidar', compute='_flow_counts', store=True)
     available_release_count = fields.Integer('Tareas listas para salida', compute='_flow_counts', store=True)
@@ -111,8 +111,8 @@ class OrderWorkflow(models.Model):
             d._event('Programación: preparación %s / salida prevista %s' % (o.scheduled_start or 'Sin fecha',o.planned_departure or 'Sin fecha'))
         return True
 
-    def action_release(self):
-        result=super().action_release()
+    def action_release(self, task_ids=None):
+        result=super().action_release(task_ids=task_ids)
         d=self.current_dispatch_id
         if self.planned_departure and not d.transport_saved:
             d.sudo().write({'departure_date':self.planned_departure})
@@ -159,7 +159,14 @@ class OrderWorkflow(models.Model):
 
 class TaskWorkflow(models.Model):
     _inherit='radis.pick.task'
-    scheduled_start=fields.Date(related='order_id.scheduled_start',store=True,index=True)
+    task_date=fields.Date('Fecha individual de preparación',copy=False,index=True)
+    scheduled_start=fields.Date('Día programado de preparación',compute='_effective_schedule',store=True,index=True)
+
+    @api.depends('task_date','order_id.scheduled_start','order_id.planned_date')
+    def _effective_schedule(self):
+        for t in self:
+            base=t.order_id.planned_date
+            t.scheduled_start=t.task_date or t.order_id.scheduled_start or (fields.Datetime.context_timestamp(t.with_context(tz='America/Guayaquil'),base).date() if base else False)
     measured_minutes=fields.Float('Minutos observados de preparación',compute='_measured',store=True,aggregator='avg')
     pick_movements=fields.Integer('Movimientos de recogida',compute='_measured',store=True)
     worked_count=fields.Integer('Tareas con recogida',compute='_measured',store=True)
@@ -172,16 +179,15 @@ class TaskWorkflow(models.Model):
 
     def _check_scheduled(self):
         self.ensure_one(); self.check_access('read'); self.control_id._dispatch_check()
-        if self.scheduled_start and self.scheduled_start>local_today():
-            raise UserError(_('Esta preparación está programada para %s. El supervisor puede cambiar la fecha.') % self.scheduled_start)
+        # Future dates set queue order, not an execution block. Existing task guard still applies.
 
     def action_start(self):
         self._check_scheduled()
         result=super().action_start()
         # The legacy method only stamps the first start. After an interruption,
         # record an explicit restart so deferred days never count as work.
-        last=self.sudo().event_ids.filtered(lambda e:e.kind in ('start','pick','resumed','deferred','transfer','shortage','corrected')).sorted('id')[-1:]
-        if last and last.kind in ('resumed','transfer','shortage','corrected'):
+        last=self.sudo().event_ids.filtered(lambda e:e.kind in ('start','pick','resumed','deferred','transfer','shortage','corrected','unallocated')).sorted('id')[-1:]
+        if last and last.kind in ('resumed','transfer','shortage','corrected','unallocated'):
             self._event('start',0,reason='Reinicio de preparación')
         return result
 
@@ -195,10 +201,7 @@ class TaskWorkflow(models.Model):
     @api.depends_context('uid')
     def _compute_can_operate(self):
         super()._compute_can_operate()
-        today=local_today()
-        for t in self:
-            if t.scheduled_start and t.scheduled_start>today:
-                t.can_operate=False
+        # Scheduled dates are informational; permission and task state remain decisive.
 
     def visual_pick_data(self):
         data=super().visual_pick_data()

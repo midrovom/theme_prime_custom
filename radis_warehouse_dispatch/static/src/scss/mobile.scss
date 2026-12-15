@@ -28,3 +28,8 @@
     .radis_dashboard_tile .btn { min-height: 44px; white-space: normal; margin-top: auto; }
     @media (max-width: 500px) { .radis_dashboard_grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
 }
+
+.radis_dashboard .radis_dashboard_attention {
+    border-inline-start: 4px solid #b54708;
+}
+.radis_dashboard .radis_dashboard_attention strong { color: #b54708; }

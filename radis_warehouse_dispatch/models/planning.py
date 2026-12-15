@@ -20,7 +20,7 @@ def company_lock(env, company):
 
 
 def form(rec):
-    return {'type':'ir.actions.act_window','res_model':rec._name,'res_id':rec.id,'view_mode':'form','target':'current'}
+    return {'type':'ir.actions.act_window','res_model':rec._name,'res_id':rec.id,'view_mode':'form','views':[[False,'form']],'target':'current'}
 
 
 class NodeResponsibility(models.Model):
@@ -137,10 +137,10 @@ class PickOrder(models.Model):
             if t.picked < t.assigned and not t.deferred: load[t.user_id.id]+=1
         return load
 
-    def _make_task(self,line,qty,pair,excluded=()):
+    def _make_task(self,line,qty,pair,excluded=(),schedule=None):
         task=self.env['radis.pick.task'].sudo().create({'order_id':self.id,'order_line_id':line.id,'assigned':qty,
             'sector_id':pair[0] if pair else False,'user_id':pair[1] if pair else False,'initial_assigned':qty,
-            'excluded_sector_ids':[fields.Command.set(list(excluded))], 'assigned_at':fields.Datetime.now()})
+            'excluded_sector_ids':[fields.Command.set(list(excluded))], 'assigned_at':fields.Datetime.now(), **(schedule or {})})
         task._event('assigned',0,reason='Asignación automática' if pair else 'Sin sector/responsable disponible')
         return task
 
@@ -151,7 +151,7 @@ class PickOrder(models.Model):
 
     def action_publish(self):
         self._guard(); self._lock()
-        if self.state!='draft' or self.task_ids: raise UserError(_('La orden ya fue publicada.'))
+        if self.state!='draft': raise UserError(_('La orden ya fue publicada.'))
         if not self.staging: raise UserError(_('Identifique la posición de consolidación.'))
         d=self.current_dispatch_id; d._lock(); info=d._refresh(validate=False)
         by={x['linea_id']:x for x in info['productos']}
@@ -159,12 +159,24 @@ class PickOrder(models.Model):
         load=self._load()
         for l in self.line_ids:
             n=amount(l.planned,l.unit,l.requires_serial)
+            manual=l.task_ids
+            allocated=round(sum(manual.mapped('assigned')),6)
+            if allocated>n: raise UserError(_('La división supera la cantidad planificada de %s.') % l.sku)
             if not n: continue
             latest=by.get(l.line_key,{})
             if latest.get('sku')!=l.sku or latest.get('unidad')!=l.unit or latest.get('requiere_serie')!=l.requires_serial or n>latest.get('cantidad_pendiente',0): raise UserError(_('Cambió el saldo o identidad de %s.') % l.sku)
-            pair=pl.choose(self._candidates(l),load)
-            self._make_task(l,n,pair)
-            if pair: load[pair[1]]+=1
+            candidates=self._candidates(l)
+            for task in manual.filtered(lambda t:t.assigned>0):
+                if (task.sector_id.id,task.user_id.id) not in candidates:
+                    raise UserError(_('Revise el sector y responsable de la tarea %s antes de publicar.') % task.task_label)
+                task.sudo().write({'assigned_at':fields.Datetime.now()})
+                task._event('assigned',0,reason='Tarea publicada')
+                load[task.user_id.id]+=1
+            remainder=round(n-allocated,6)
+            if remainder>0:
+                pair=pl.choose(candidates,load)
+                self._make_task(l,remainder,pair)
+                if pair: load[pair[1]]+=1
         self.sudo().write({'state':'active','planned_by':self.env.uid,'published_at':fields.Datetime.now()})
         return True
 
@@ -184,12 +196,16 @@ class PickOrder(models.Model):
         outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,6)
         if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo de la última sincronización insuficiente para la preparación acumulada de %s.')%line.sku)
 
-    def action_release(self):
+    def action_release(self, task_ids=None):
         self._guard(); self._lock()
         if self.state!='active': raise UserError(_('Orden no activa.'))
         previous=self.current_dispatch_id
         if previous.state not in ('preparing','confirmed'): raise UserError(_('Existe una salida pendiente de resolución.'))
         allocations=[(t,round(t.consolidated-t.released,6)) for t in self.task_ids if round(t.consolidated-t.released,6)>0]
+        if task_ids is not None:
+            if not isinstance(task_ids,list) or any(type(i) is not int for i in task_ids) or not task_ids or not set(task_ids).issubset({t.id for t,q in allocations}):
+                raise UserError(_('Seleccione tareas de esta orden con cantidades consolidadas disponibles.'))
+            allocations=[(t,q) for t,q in allocations if t.id in task_ids]
         if not allocations: raise UserError(_('No hay mercadería consolidada disponible.'))
         if previous.state=='confirmed':
             d=self.env['radis.dispatch']._start(self.control_id,self.document_id)
@@ -281,6 +297,8 @@ class PickOrderLine(models.Model):
             for l in self:
                 l.order_id._guard(); l.order_id._lock()
                 if l.order_id.state!='draft' or amount(vals['planned'],l.unit,l.requires_serial)>l.pending: raise UserError(_('Cantidad o estado inválido.'))
+                if round(sum(l.task_ids.mapped('assigned')),6)>amount(vals['planned'],l.unit,l.requires_serial):
+                    raise UserError(_('La cantidad no puede ser menor a las tareas ya distribuidas.'))
         return super().write(vals)
 
 
@@ -298,16 +316,23 @@ class PickTask(models.Model):
             task.can_operate=task.user_id==self.env.user and task.order_state=='active' and task.remaining>0 and not task.deferred
 
 
+    @api.depends('sku','scheduled_start','user_id','consolidated','released')
     def _label(self):
-        for t in self: t.task_label='TAR-%s · %s'%(t.id or 'Nuevo',t.sku or '')
-    _order='priority desc, planned_date, id'
+        for t in self:
+            t.task_label='TAR-%s · %s · %s · %s · consolidado libre %s'%(t.id or 'Nuevo',t.sku or '',t.scheduled_start or 'Sin fecha',t.user_id.name or 'Sin responsable',round(t.consolidated-t.released,6))
+    _order='priority desc, scheduled_start, id'
     order_id=fields.Many2one('radis.pick.order',required=True,ondelete='restrict',index=True)
     order_line_id=fields.Many2one('radis.pick.order.line',required=True,ondelete='restrict')
     company_id=fields.Many2one(related='order_id.company_id',store=True,index=True)
     control_id=fields.Many2one(related='order_id.control_id',store=True,index=True)
     document_number=fields.Char(related='order_id.document_number',store=True)
     order_state=fields.Selection(related='order_id.state',store=True,index=True)
-    priority=fields.Selection(related='order_id.priority',store=True)
+    priority=fields.Selection([('0','Normal'),('1','Alta'),('2','Urgente')],compute='_task_priority',store=True,index=True)
+    task_priority=fields.Selection([('0','Normal'),('1','Alta'),('2','Urgente')],string='Prioridad individual',copy=False)
+
+    @api.depends('task_priority','order_id.priority')
+    def _task_priority(self):
+        for t in self: t.priority=t.task_priority or t.order_id.priority or '0'
     planned_date=fields.Datetime(related='order_id.planned_date',store=True)
     staging=fields.Char(related='order_id.staging',store=True)
     product_id=fields.Many2one(related='order_line_id.product_id',store=True)
@@ -376,7 +401,8 @@ class PickTask(models.Model):
 
     def _event(self,kind,qty,location=None,serial=None,reason=None):
         self.env['radis.pick.event'].sudo().create({'task_id':self.id,'kind':kind,'quantity':qty,'location_id':location.id if location else False,
-            'serial':serial or False,'reason':reason or False,'actor_id':self.env.uid})
+            'serial':serial or False,'reason':reason or False,'actor_id':self.env.uid,
+            'scheduled_on':self.scheduled_start,'priority_on':self.priority})
 
     def _check_not_deferred(self):
         if self.deferred: raise UserError(_('Saldo reservado para próximo envío. El supervisor debe reactivarlo.'))
@@ -438,7 +464,9 @@ class PickEvent(models.Model):
     product_id=fields.Many2one(related='task_id.product_id',store=True)
     unit=fields.Selection(related='task_id.unit',store=True)
     actor_id=fields.Many2one('res.users',required=True,index=True)
-    kind=fields.Selection([(k,v) for k,v in [('assigned','Asignación'),('start','Inicio'),('pick','Preparación'),('consolidate','Consolidación'),('transfer','Traspaso'),('shortage','Faltante'),('released','Salida'),('restored','Restitución'),('corrected','Corrección / devolución al sector'),('closed_pending','Cierre de saldo planificado'),('deferred','Saldo para próximo envío'),('resumed','Saldo reactivado')]],required=True)
+    kind=fields.Selection([(k,v) for k,v in [('assigned','Asignación'),('start','Inicio'),('pick','Preparación'),('consolidate','Consolidación'),('transfer','Traspaso'),('shortage','Faltante'),('released','Salida'),('restored','Restitución'),('corrected','Corrección / devolución al sector'),('closed_pending','Cierre de saldo planificado'),('deferred','Saldo para próximo envío'),('resumed','Saldo reactivado'),('scheduled','Programación de tarea'),('unallocated','Saldo liberado para nueva planificación')]],required=True)
+    scheduled_on=fields.Date('Fecha programada al registrar',readonly=True)
+    priority_on=fields.Selection([('0','Normal'),('1','Alta'),('2','Urgente')],string='Prioridad al registrar',readonly=True)
     quantity=fields.Float(digits=(18,6))
     location_id=fields.Many2one('radis.warehouse.node',ondelete='restrict')
     serial=fields.Char()

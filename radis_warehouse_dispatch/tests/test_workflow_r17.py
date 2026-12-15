@@ -46,10 +46,10 @@ class WorkflowR17Tests(unittest.TestCase):
         m=metrics.period_metrics(events,BASE,BASE+timedelta(hours=1))
         self.assertEqual(m['consolidation_count'],1);self.assertEqual(m['consolidation_minutes'],5)
 
-    def test_future_date_rejects_pick_server_side(self):
+    def test_future_date_allows_pick_with_existing_access_guard(self):
         f=method('models/workflow.py','TaskWorkflow','_check_scheduled',local_today=lambda:date(2026,12,15))
         t=NS(ensure_one=Mock(),check_access=Mock(),control_id=NS(_dispatch_check=Mock()),scheduled_start=date(2026,12,16))
-        with self.assertRaises(UserError):f(t)
+        f(t);t.control_id._dispatch_check.assert_called_once()
         t.scheduled_start=date(2026,12,15);f(t)
         t.scheduled_start=False;f(t)
 

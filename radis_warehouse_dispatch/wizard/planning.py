@@ -79,7 +79,7 @@ class PickOperation(models.TransientModel):
             t.sudo().write({'assigned':round(t.assigned-n,6)})
             if t.picked and not t.remaining and not t.completed_at:
                 t.sudo().write({'completed_at':fields.Datetime.now(),'consolidated_at':fields.Datetime.now() if t.consolidated==t.assigned else False})
-            new=o._make_task(line,n,pair,excluded)
+            new=o._make_task(line,n,pair,excluded,schedule={'task_date':t.task_date,'task_priority':t.task_priority})
             t._event('shortage' if self.mode=='shortage' else 'transfer',n,reason='%s → tarea %s: %s'%(t.sector_id.full_code or 'Sin asignar',new.id,self.reason))
             return {'type':'ir.actions.act_window_close'}
         if self.mode=='correct':

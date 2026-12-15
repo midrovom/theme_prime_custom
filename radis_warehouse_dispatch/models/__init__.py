@@ -10,3 +10,7 @@ from . import pending
 
 from . import visual
 from . import workflow
+
+from . import task_planning
+
+from . import aging

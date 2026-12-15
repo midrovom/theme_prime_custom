@@ -7,7 +7,7 @@
 - API GET `getdocumentospendientes` y `company_registry` se mantienen sin cambios. La confirmación ERP continúa bloqueada si faltan los POST/adaptador. No se simula una guía.
 
 ## Flujo del supervisor
-1. Despachos > Centro de control > Por planificar (o Documentos pendientes ERP).
+1. Despachos > Control despachos > Por planificar (o Documentos pendientes ERP).
 2. Planificar. Opcional: Día programado de preparación y Día previsto de salida. Mantener la fecha objetivo anterior como referencia. Definir cantidades, prioridad, zona de consolidación. Publicar tareas.
 3. En Planificación (lista), seleccionar varias órdenes > Acción > Programar seleccionadas. Agenda de preparación muestra los planes con día explícito. El supervisor puede reprogramar o limpiar la fecha en la orden.
 4. En Mis tareas, el preparador ve por defecto hoy y atrasadas; quitar ese filtro o usar Días siguientes para consultar futuras. La recogida de tareas programadas no se habilita antes del día indicado (hora Ecuador). El mapa permite consultar y registrar inicio, cantidades, series y aplazamientos. La publicación anticipada no equivale a inicio de trabajo.
@@ -16,7 +16,7 @@
 7. Agenda de salidas: fechas previstas o programadas de despachos. No se generan guías por el mero paso del tiempo. Confirmar y generar guía(s) el día programado, nunca antes. Si se venció la fecha, reprograme. La confirmación llama al motor existente y exige los servicios definitivos. Confirmación individual utiliza un lote técnico de una salida, pero retorna a la ficha individual. La confirmación masiva sigue disponible; para reutilizar datos, Cargar transporte guardado exige que coincidan los valores de todos los despachos. La aplicación no verifica disponibilidad real del vehículo ni evita cruces de agenda.
 8. Guías confirmadas y Logística: se mantiene la integración previa. No autorizar salida física hasta confirmación ERP. Los datos de transporte antiguos de lotes siguen consultables desde su lote.
 
-## Centro de control y métricas
+## Control despachos y métricas
 - Primer menú para supervisores y administradores. Seleccionar bodega, rango de fechas, responsable o sector y pulsar Actualizar indicadores. Cada contador operativo abre los registros respectivos. Los pendientes son actuales y pueden coincidir entre etapas (una orden parcial puede estar preparando y consolidando a la vez); las fechas filtran confirmaciones y actividad, no ocultan el backlog.
 - Tareas con recogida y movimientos aparecen desde el primer registro, aun sin completar. El avance medio es el promedio actual de porcentajes por tarea con recogidas en el período; no suma m2, cajas y unidades.
 - Minutos observados: intervalos entre inicio explícito y recogida o entre dos recogidas. El primer registro sin inicio no inventa tiempo anterior. Los intervalos terminados por una recogida se atribuyen al período de esa recogida. El tiempo sin registro posterior no se imputa. Aplazar/reactivar, transferir o corregir cierra el intervalo; se requiere un nuevo inicio o recogida para medir el siguiente. No es un cronómetro exacto de trabajo humano ni descuenta pausas no registradas.
