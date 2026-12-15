@@ -29,3 +29,6 @@ access_pick_operation_operator,Operacion picking operador,model_radis_pick_opera
 access_pending_document_supervisor,Documentos ERP supervisor,model_radis_dispatch_pending_document,group_supervisor,1,0,0,0
 access_pending_line_supervisor,Lineas ERP supervisor,model_radis_dispatch_pending_line,group_supervisor,1,0,0,0
 access_pick_responsibility_history_admin,Historial responsables,model_radis_pick_responsibility_history,group_admin,1,0,0,0
+access_dispatch_dashboard_supervisor,Centro de control,model_radis_dispatch_dashboard,group_supervisor,1,1,1,1
+access_dispatch_dashboard_row_supervisor,Indicadores de control,model_radis_dispatch_dashboard_row,group_supervisor,1,1,1,1
+access_pick_schedule_supervisor,Programación de órdenes,model_radis_pick_schedule_wizard,group_supervisor,1,1,1,1

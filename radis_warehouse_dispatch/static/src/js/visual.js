@@ -134,6 +134,14 @@ class VisualPick extends Component {
     get gridStyle(){const loc=this.state.data?.locations||[];const cols=Math.max(1,...loc.map(l=>l.x+l.w-1));const rows=Math.max(1,...loc.map(l=>l.y+l.h-1));return `grid-template-columns:repeat(${cols},minmax(68px,1fr));grid-template-rows:repeat(${rows},minmax(60px,auto));min-width:${cols*68}px`;}
     cellStyle(l){return `grid-column:${l.x}/span ${l.w};grid-row:${l.y}/span ${l.h}`;}
     select(l){if(l.match)this.state.selected=l.id;}
+    async startPicking(){
+        if (!this.state.data?.can_pick || this.state.busy) return;
+        this.state.busy=true;
+        try {await this.orm.call('radis.pick.task','action_start',[[this.taskId]]);this.notification.add('Inicio de preparación registrado.',{type:'success'});}
+        catch(e){this.notification.add(e.data?.message||e.message||'No se pudo iniciar.',{type:'danger'});}
+        finally{this.state.busy=false;}
+        await this.reload();
+    }
     async openOperation(){
         if (!this.selected||!this.state.data.can_pick||this.state.busy) return;
         this.state.busy=true;

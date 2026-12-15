@@ -6,7 +6,7 @@
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="name"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title"><field name="document_number"/></div><div class="fw-semibold text-break"><field name="customer"/></div>
-     <div class="radis_card_meta"><field name="control_id"/></div><div class="radis_card_meta">Prioridad: <field name="priority"/> · <field name="planned_date"/></div>
+     <div class="radis_card_meta"><field name="control_id"/></div><div class="radis_card_meta">Prioridad: <field name="priority"/> · Objetivo: <field name="planned_date"/></div><div class="radis_card_meta">Preparación programada: <field name="scheduled_start"/></div><div class="radis_card_meta">Salida prevista: <field name="planned_departure"/></div><div class="radis_card_meta fw-semibold">Siguiente: <field name="next_step"/></div>
      <div class="radis_card_metric"><span>Avance de preparación</span><strong><field name="progress"/> %</strong></div>
      <div class="radis_card_progress"><div t-att-style="'width:' + (record.progress.raw_value || 0) + '%'"/></div>
      <div class="d-flex flex-wrap justify-content-between gap-2 mt-2"><span><field name="task_count"/> tareas</span><span t-if="record.exception_count.raw_value" class="text-warning fw-semibold"><field name="exception_count"/> sin asignar</span></div>
@@ -18,19 +18,19 @@
  <record id="view_pick_task_kanban" model="ir.ui.view">
   <field name="name">radis.pick.task.kanban</field><field name="model">radis.pick.task</field><field name="arch" type="xml">
    <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" groups_draggable="0" group_create="0" group_edit="0" group_delete="0">
-    <field name="can_operate"/><field name="requires_serial"/><field name="deferred"/><field name="order_state"/>
+    <field name="can_operate"/><field name="requires_serial"/><field name="consolidated"/><field name="picked"/><field name="deferred"/><field name="order_state"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="sku"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title text-break"><field name="product_id"/></div>
      <div class="radis_card_meta">Doc. <field name="document_number"/> · <field name="control_id"/></div>
      <div class="radis_card_meta fw-semibold"><i class="fa fa-map-marker me-1" title="Sector"/><field name="visual_sector_path"/></div>
-     <div class="radis_card_meta"><field name="user_id"/> · <field name="priority"/></div>
+     <div class="radis_card_meta"><field name="user_id"/> · <field name="priority"/></div><div class="radis_card_meta">Preparación: <field name="scheduled_start"/></div>
      <div class="radis_card_metric"><span>Por preparar · <field name="unit"/></span><strong><field name="remaining"/></strong></div>
      <div class="d-flex flex-wrap justify-content-between gap-2"><span>Asignado: <field name="assigned"/></span><span>Preparado: <field name="picked"/></span></div>
      <div t-if="record.requires_serial.raw_value" class="small fw-semibold text-warning mt-1">Requiere escaneo de serie</div>
      <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Ir a ubicación / preparar" class="btn btn-primary radis_touch mt-2">Ir a ubicación / preparar</button><button name="action_shortage" type="object" string="Reportar faltante" class="btn btn-outline-secondary radis_touch mt-1">Reportar faltante</button><button name="action_defer" type="object" class="btn btn-outline-warning radis_touch mt-1">Dejar para próximo envío</button></t>
      <div t-if="record.deferred.raw_value" class="alert alert-warning py-2 mt-2">Saldo para próximo envío</div><button t-if="record.deferred.raw_value &amp;&amp; record.order_state.raw_value === 'active'" name="action_resume" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-outline-primary radis_touch mt-2">Reactivar saldo</button><button t-if="!record.can_operate.raw_value" name="action_visual_pick" type="object" class="btn btn-outline-secondary radis_touch mt-2">Ver mapa de recogida</button>
-     <a type="open" role="button" string="Ver tarea y ubicaciones" class="btn btn-outline-primary radis_touch mt-2">Ver tarea y ubicaciones</a>
+     <button t-if="record.picked.raw_value &gt; record.consolidated.raw_value &amp;&amp; record.order_state.raw_value === 'active'" name="action_consolidate" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-primary radis_touch mt-2">Consolidar</button><a type="open" role="button" string="Ver tarea y ubicaciones" class="btn btn-outline-primary radis_touch mt-2">Ver tarea y ubicaciones</a>
     </t></templates>
    </kanban>
   </field>
@@ -38,14 +38,14 @@
  <record id="view_dispatch_kanban" model="ir.ui.view">
   <field name="name">radis.dispatch.kanban</field><field name="model">radis.dispatch</field><field name="arch" type="xml">
    <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" groups_draggable="0" group_create="0" group_edit="0" group_delete="0">
-    <field name="guide_number"/><field name="electronic_state"/>
+    <field name="guide_number"/><field name="electronic_state"/><field name="transport_saved"/><field name="departure_date"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label"><field name="name"/></span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title"><field name="invoice_number"/></div><div class="fw-semibold text-break"><field name="customer_name"/></div>
      <div class="radis_card_meta"><field name="control_id"/> · <field name="invoice_date"/></div><div class="radis_card_meta"><field name="owner_id"/></div>
      <div class="radis_card_metric"><span>Preparación</span><strong><field name="picked_summary"/></strong></div>
      <div t-if="record.guide_number.raw_value" class="fw-semibold text-break">Guía <field name="guide_number"/></div><div t-if="record.electronic_state.raw_value" class="small">Estado electrónico: <field name="electronic_state"/></div>
-     <a type="open" role="button" string="Ver despacho" class="btn btn-outline-primary radis_touch mt-2">Ver despacho</a>
+     <div t-if="record.departure_date.raw_value" class="radis_card_meta">Salida programada: <field name="departure_date"/></div><button t-if="record.state.raw_value === 'ready'" name="action_transport" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-primary radis_touch mt-2">Asignar transporte / confirmar</button><a type="open" role="button" string="Ver despacho" class="btn btn-outline-primary radis_touch mt-2">Ver despacho</a>
     </t></templates>
    </kanban>
   </field>

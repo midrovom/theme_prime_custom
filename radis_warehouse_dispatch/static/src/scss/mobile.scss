@@ -20,3 +20,11 @@
         .o_input { min-height: 40px; }
     }
 }
+.radis_dashboard {
+    .radis_dashboard_grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(175px, 1fr)); gap: .65rem; margin: .75rem 0 1rem; }
+    .radis_dashboard_tile { display: flex; flex-direction: column; gap: .5rem; padding: .8rem; border: 1px solid rgba(128,128,128,.35); border-radius: .65rem; }
+    .radis_dashboard_tile > span { font-weight: 600; min-height: 2.5rem; }
+    .radis_dashboard_tile > strong { font-size: 1.8rem; font-weight: 700; }
+    .radis_dashboard_tile .btn { min-height: 44px; white-space: normal; margin-top: auto; }
+    @media (max-width: 500px) { .radis_dashboard_grid { grid-template-columns: repeat(2,minmax(0,1fr)); } }
+}

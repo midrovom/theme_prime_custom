@@ -9,3 +9,4 @@ from . import planning
 from . import pending
 
 from . import visual
+from . import workflow
