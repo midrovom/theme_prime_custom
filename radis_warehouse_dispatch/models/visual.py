@@ -23,6 +23,27 @@ class ResponsibilityHistory(models.Model):
 class VisualNode(models.Model):
     _inherit = 'radis.warehouse.node'
 
+    dispatch_candidate_user_ids = fields.Many2many('res.users', compute='_compute_dispatch_candidates', groups=ADM)
+
+    @api.depends('physical_root_id','company_id','level')
+    @api.depends_context('company','uid')
+    def _compute_dispatch_candidates(self):
+        controls = self._visual_controls(False)
+        for node in self:
+            node.dispatch_candidate_user_ids = self.env['res.users'].browse()
+            if node.company_id == self.env.company and node.level == 'sector':
+                node.dispatch_candidate_user_ids = self._visual_eligible(
+                    controls.filtered(lambda c: c.physical_root_id == node.physical_root_id), include_untrained=True)
+
+    def _activate_selected_preparers(self, eligible, user_ids):
+        require(self.env, ADM)
+        if not set(user_ids).issubset(eligible.ids):
+            raise UserError(_('Seleccione usuarios internos activos autorizados en este espacio físico.'))
+        group = self.env.ref(OP)
+        activate = eligible.filtered(lambda u: u.id in user_ids and group.id not in u.groups_id.ids)
+        if activate:
+            activate.sudo().write({'groups_id': [fields.Command.link(group.id)]})
+
     def write(self, vals):
         if 'dispatch_responsible_ids' not in vals:
             return super().write(vals)
@@ -35,8 +56,14 @@ class VisualNode(models.Model):
         before = {n.id: n.dispatch_responsible_ids for n in self}
         result = super().write(vals)
         history = []
+        controls = self._visual_controls(False)
         for n in self:
             after = n.dispatch_responsible_ids
+            # The tabular assignment obeys the same restrictions as the map.
+            added = set(after.ids) - set(before[n.id].ids)
+            if added:
+                eligible = self._visual_eligible(controls.filtered(lambda c: c.physical_root_id == n.physical_root_id), include_untrained=True)
+                self._activate_selected_preparers(eligible, added)
             if set(before[n.id].ids) != set(after.ids):
                 history.append({'company_id': n.company_id.id, 'sector_id': n.id, 'sector_path': n.full_code,
                                 'actor_id': self.env.uid, 'before': ', '.join(before[n.id].sudo().mapped('name')),
@@ -60,10 +87,11 @@ class VisualNode(models.Model):
         return self.env['radis.warehouse.control'].sudo().search(domain)
 
     @api.model
-    def _visual_eligible(self, controls):
+    def _visual_eligible(self, controls, include_untrained=False):
         group = self.env.ref(OP)
         company = self.env.company
-        return controls.dispatch_user_ids.filtered(lambda u: u.active and company in u.company_ids and group.id in u.groups_id.ids)
+        return controls.dispatch_user_ids.filtered(lambda u: u.active and not u.share and company in u.company_ids
+            and (include_untrained or group.id in u.groups_id.ids))
 
     @api.model
     def dispatch_map_data(self, control_id=False):
@@ -79,10 +107,10 @@ class VisualNode(models.Model):
             allowed = allowed.filtered(lambda c: c.id == control_id)
         sectors = self.search([('company_id', '=', self.env.company.id), ('level', '=', 'sector'),
                                ('physical_root_id', 'in', config.physical_root_id.ids)])
-        users = self._visual_eligible(config)
+        users = self._visual_eligible(config, include_untrained=edit)
         by_sector = {}
         for n in sectors:
-            eligible = self._visual_eligible(config.filtered(lambda c: c.physical_root_id == n.physical_root_id))
+            eligible = self._visual_eligible(config.filtered(lambda c: c.physical_root_id == n.physical_root_id), include_untrained=edit)
             assigned = n.sudo().dispatch_responsible_ids
             by_sector[str(n.id)] = {'ids': assigned.ids, 'names': assigned.mapped('name'), 'eligible': eligible.ids,
                                     'pending': 0, 'done': 0, 'unassigned': 0}
@@ -101,7 +129,7 @@ class VisualNode(models.Model):
                 if t.user_id: done[t.user_id.id] += 1
                 if row: row['done'] += 1
         return {'editable': edit, 'sectors': by_sector,
-                'users': [{'id': u.id, 'name': u.name, 'pending': load[u.id], 'done': done[u.id],
+                'users': [{'id': u.id, 'name': u.name, 'needs_operator': self.env.ref(OP).id not in u.groups_id.ids, 'pending': load[u.id], 'done': done[u.id],
                            'sectors': sum(u.id in s['ids'] for s in by_sector.values())} for u in users.sorted('name')],
                 'unassigned': sum(t.remaining > 0 and not t.user_id for t in tasks)}
 
@@ -130,9 +158,12 @@ class VisualNode(models.Model):
             existing = set(n.dispatch_responsible_ids.ids)
             if existing != set(expected[n.id]):
                 raise UserError(_('La asignación cambió. Actualice el mapa antes de guardar.'))
-            eligible = self._visual_eligible(controls.filtered(lambda c: c.physical_root_id == n.physical_root_id))
+            eligible = self._visual_eligible(controls.filtered(lambda c: c.physical_root_id == n.physical_root_id), include_untrained=True)
             if not set(user_ids).issubset(eligible.ids):
                 raise UserError(_('Algún usuario no tiene permisos de despacho en el galpón %s.') % n.full_code)
+            # Explicit confirmation by dispatch administrator activates only the basic
+            # preparer role, for selected internal users already authorized in this galpón.
+            self._activate_selected_preparers(eligible, user_ids)
             old[n.id] = existing
             new = set(user_ids) if replace else existing | set(user_ids)
             n.write({'dispatch_responsible_ids': [fields.Command.set(sorted(new))]})

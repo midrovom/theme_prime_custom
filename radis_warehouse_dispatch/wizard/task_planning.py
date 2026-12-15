@@ -6,6 +6,7 @@ from ..models.workflow import local_today, window
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
+from ..models.packaging_logic import decompose, readable_packaging
 
 PRIORITIES=[('0','Normal'),('1','Alta'),('2','Urgente')]
 
@@ -16,7 +17,7 @@ class AllocateTask(models.TransientModel):
     line_id=fields.Many2one('radis.pick.order.line',required=True,readonly=True)
     task_id=fields.Many2one('radis.pick.task',readonly=True)
     mode=fields.Selection([('plan','Fijar cantidad total de planificación'),('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
-    quantity=fields.Float('Cantidad de la nueva tarea / saldo a liberar',digits=(18,6))
+    quantity=fields.Float('Cantidad a preparar o redistribuir',digits=(18,6))
     quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + cantidad suelta')],string='Forma de ingresar',default='direct',required=True)
     pack_pallet_factor=fields.Float('Cantidad ERP por pallet',digits=(18,6),readonly=True)
     pack_box_factor=fields.Float('Cantidad ERP por caja',digits=(18,6),readonly=True)
@@ -42,8 +43,9 @@ class AllocateTask(models.TransientModel):
                 vals.update(packaging.factor_values(rec))
                 if not rec.requires_serial:
                     vals.setdefault('quantity_mode','packages')
-                    if not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
-                        vals.setdefault('pack_extra',vals.get('quantity',0))
+                    if not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
+                        counts = decompose(vals.get('quantity',0), rec._packaging_factors())
+                        vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'), map(float,counts))))
         return super().create(vals_list)
 
     task_date=fields.Date('Fecha de preparación',default=lambda s:local_today())
@@ -62,6 +64,13 @@ class AllocateTask(models.TransientModel):
     allocated=fields.Float(related='line_id.allocated')
     remaining=fields.Float(related='task_id.remaining')
     limit=fields.Float('Saldo disponible para agregar',compute='_limit',digits=(18,6))
+    packaging_available=fields.Char('Equivalencia del saldo',compute='_pack_available')
+
+    @api.depends('mode','pending','planned','remaining','limit','pack_pallet_factor','pack_box_factor','pack_plate_factor','unit','requires_serial')
+    def _pack_available(self):
+        for w in self:
+            qty = w.remaining if w.task_id else w.pending if w.mode == 'plan' else w.limit
+            w.packaging_available = False if w.requires_serial else readable_packaging(qty, (w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor), 'm²' if w.unit=='m2' else (w.unit or 'unidad ERP'))
 
     @api.depends('line_id','task_id','mode')
     def _limit(self):
@@ -204,6 +213,19 @@ class SelectReleaseLine(models.TransientModel):
     available=fields.Float('Consolidado disponible',compute='_available',digits=(18,6))
     quantity=fields.Float('Enviar ahora',digits=(18,6))
     remaining=fields.Float('Queda para otra salida',compute='_available',digits=(18,6))
+    packaging_available=fields.Char('Disponible en embalajes',compute='_packaging_summary')
+    packaging_out=fields.Char('Embalajes de esta salida',compute='_packaging_summary')
+
+    @api.depends('task_id','available','quantity','include','unit','requires_serial')
+    def _packaging_summary(self):
+        for l in self:
+            l.packaging_available = l.packaging_out = False
+            if l.task_id and not l.requires_serial:
+                l.task_id.check_access('read')
+                f = l.task_id.order_line_id._packaging_factors()
+                u = 'm²' if l.unit=='m2' else (l.unit or 'unidad ERP')
+                l.packaging_available = readable_packaging(l.available,f,u)
+                l.packaging_out = readable_packaging(l.quantity if l.include else 0,f,u)
 
     @api.depends('task_id.consolidated','task_id.released','quantity','include')
     def _available(self):

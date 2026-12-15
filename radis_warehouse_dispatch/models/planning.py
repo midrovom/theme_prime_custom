@@ -122,7 +122,7 @@ class PickOrder(models.Model):
     def _candidates(self,line):
         locations=self._candidate_locations(line)
         operator_group=self.env.ref(OP)
-        eligible=self.control_id.sudo().dispatch_user_ids.filtered(lambda u:u.active and self.company_id in u.company_ids and operator_group.id in u.groups_id.ids)
+        eligible=self.control_id.sudo().dispatch_user_ids.filtered(lambda u:u.active and not u.share and self.company_id in u.company_ids and operator_group.id in u.groups_id.ids)
         # Only explicit responsibility over an actual SKU sector qualifies.
         # Block/galpón responsibility is not a picking authorization.
         sectors=locations.parent_id.filtered(lambda n:n.level=='sector')

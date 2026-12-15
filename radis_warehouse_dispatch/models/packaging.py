@@ -1,6 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from .packaging_logic import factor, number
+from .packaging_logic import factor, number, readable_packaging
 
 
 class PlateFactor(models.Model):
@@ -29,6 +29,20 @@ class PlateFactor(models.Model):
 
 class OrderLinePackaging(models.Model):
     _inherit = 'radis.pick.order.line'
+
+    pending_packaging = fields.Char('Pendiente en embalajes', compute='_compute_packaging_display')
+    planned_packaging = fields.Char('A preparar en embalajes', compute='_compute_packaging_display')
+
+    @api.depends('pending','planned','sku','unit','requires_serial','order_id.control_id','order_id.document_id')
+    def _compute_packaging_display(self):
+        for line in self:
+            line.pending_packaging = line.planned_packaging = False
+            if line.requires_serial or not line.order_id:
+                continue
+            f = line._packaging_factors()
+            unit = 'm²' if line.unit == 'm2' else (line.unit or 'unidad ERP')
+            line.pending_packaging = readable_packaging(line.pending,f,unit)
+            line.planned_packaging = readable_packaging(line.planned,f,unit)
 
     def _packaging_factors(self):
         """Private: caller must check access on the line or its assigned task first."""
@@ -64,3 +78,50 @@ class OrderLinePackaging(models.Model):
         from ..wizard.operations import open_wizard
         return open_wizard(self.env['radis.pick.allocate.wizard'].create({
             'line_id':self.id,'mode':'plan','quantity':self.planned}))
+
+
+class PendingLinePackaging(models.Model):
+    _inherit = 'radis.dispatch.pending.line'
+
+    pending_packaging = fields.Char('Pendiente en embalajes', compute='_compute_pending_packaging')
+
+    @api.depends('pending','unit','sku','serial_status','source_data')
+    def _compute_pending_packaging(self):
+        # Only expose the decomposition of the authorized line, never the restricted JSON.
+        for line in self:
+            line.pending_packaging = False
+            if line.serial_status != 'no' or not line.document_ref:
+                continue
+            data = line.sudo().source_data or {}
+            if not isinstance(data,dict):
+                continue
+            p,b,l = (factor(data.get(k)) for k in ('factor_pallet','factor_caja','factor_placa'))
+            unit = (line.unit or '').strip().lower()
+            if not unit and line.product_id:
+                square = self.env.ref('uom.uom_square_meter',raise_if_not_found=False)
+                if square and line.product_id.uom_id == square:
+                    unit = 'm2'
+            if not l:
+                conf = self.env['radis.dispatch.plate.factor'].sudo().search([
+                    ('company_id','=',line.document_ref.company_id.id),('sku','=',line.sku)],limit=1)
+                if conf and (unit in ('m2','m²') or conf.other_unit_confirmed):
+                    l = factor(conf.plate_factor)
+            line.pending_packaging = readable_packaging(line.pending,(p,b,l),'m²' if unit in ('m2','m²') else (unit or 'unidad ERP'))
+
+
+class DispatchLinePackaging(models.Model):
+    _inherit = 'radis.dispatch.line'
+
+    outgoing_packaging = fields.Char('Embalajes de esta salida', compute='_compute_outgoing_packaging')
+
+    @api.depends('picked','sku','line_key','requires_serial','unit','dispatch_id.pick_order_id')
+    def _compute_outgoing_packaging(self):
+        for line in self:
+            line.outgoing_packaging = False
+            if line.requires_serial or not line.picked:
+                continue
+            # Read only the exact related order's SKU. No cross-company/catalog guessing.
+            order = line.sudo().dispatch_id.pick_order_id
+            matches = order.line_ids.filtered(lambda r: r.line_key == line.line_key and r.sku == line.sku and r.unit == line.unit)
+            if len(matches) == 1:
+                line.outgoing_packaging = readable_packaging(line.picked,matches._packaging_factors(),'m²' if line.unit=='m2' else (line.unit or 'unidad ERP'))

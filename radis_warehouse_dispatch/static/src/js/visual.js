@@ -99,7 +99,7 @@ patch(WarehouseDashboard.prototype, {
         if (this.resp.busy || !this.state.dispatchMapEdit) return;
         const changes = sectors.map(s => ({id:s.id,expected:[...this.responsibilityInfo(s).ids]}));
         const names = users.map(id => this.resp.data.users.find(u=>u.id===id)?.name).filter(Boolean).join(', ') || 'Sin responsables';
-        this.dialog.add(ConfirmationDialog, {title:'Confirmar responsables', body:`${replace?'Reemplazar':'Agregar'} responsables en ${sectors.length} sector(es): ${names}. ${reassign?'Se transferirá solo el saldo pendiente de las tareas afectadas y autorizadas, si hay otro responsable elegible.':'Las tareas existentes no se modificarán.'} La configuración aplica al espacio físico compartido.`, confirm:async()=>{
+        this.dialog.add(ConfirmationDialog, {title:'Confirmar responsables', body:`${replace?'Reemplazar':'Agregar'} responsables en ${sectors.length} sector(es): ${names}. ${reassign?'Se transferirá solo el saldo pendiente de las tareas afectadas y autorizadas, si hay otro responsable elegible.':'Las tareas existentes no se modificarán.'} Si un usuario autorizado aún no tiene el perfil Preparador, se habilitará al guardar. No se concede acceso a otras bodegas. La configuración aplica al espacio físico compartido.`, confirm:async()=>{
             this.resp.busy = true;
             try {
                 const r=await this.call('dispatch_map_assign',[changes,users,replace,reassign]);

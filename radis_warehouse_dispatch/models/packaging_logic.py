@@ -66,3 +66,24 @@ def suggestion(quantity, factors, unit="m²"):
     if remainder:
         parts.append(f'{format(remainder.normalize(), "f")} {unit} sueltos')
     return ' + '.join(parts)
+
+
+def decompose(quantity, factors):
+    """Return complete packages plus exact loose base quantity; no rounding up."""
+    remainder = number(quantity)
+    counts = []
+    for value in factors:
+        coefficient = factor(value)
+        count = min(int(MAX), int(remainder // coefficient)) if coefficient else 0
+        counts.append(count)
+        remainder -= count * coefficient
+    return (*counts, remainder)
+
+def readable_packaging(quantity, factors, unit='unidad ERP'):
+    if not any(factor(x) for x in factors):
+        return 'Sin equivalencias de embalaje'
+    try:
+        quantity = number(quantity)
+        return suggestion(quantity, factors, unit) or '0'
+    except ValueError:
+        return 'Cantidad no válida'
