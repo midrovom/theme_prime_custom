@@ -101,3 +101,29 @@
     .radis_pick_submit { min-height: 44px; }
     .o_inner_group { margin-bottom: .5rem; }
 }
+
+// R1.15: touch-first planning, shipping and dialogs; scoped to Despachos.
+.radis_tablet_flow {
+    .radis_flow_hint { font-size: .9rem; color: var(--body-color, #374151); margin: .45rem 0 .75rem; }
+    .radis_embedded_cards { gap: .5rem; }
+    .radis_embedded_cards .o_kanban_record { flex: 1 1 260px; min-width: 0; max-width: 100%; margin: 0; }
+    .o_field_x2many { min-width: 0; }
+    .o_form_sheet { max-width: 1280px; }
+    .o_statusbar_buttons { flex-wrap: wrap; gap: .35rem; }
+    .o_statusbar_buttons .btn, .o_form_button_save, .o_form_button_cancel, footer .btn, .btn { min-height: 44px; white-space: normal; }
+    .o_notebook .nav { flex-wrap: wrap; gap: .25rem; }
+    .o_notebook .nav-link { min-height: 44px; display: flex; align-items: center; white-space: normal; }
+    .o_input { min-height: 44px; }
+    .radis_pick_input input { min-height: 48px; font-size: 1.2rem; border: 1px solid #a9b7b1; border-radius: 6px; padding-inline: .5rem; }
+    .o_field_widget { overflow-wrap: anywhere; min-width: 0; }
+}
+@media (max-width: 1100px) {
+    .radis_tablet_flow .o_form_sheet { padding-inline: .75rem; }
+    .radis_tablet_flow .o_statusbar_status { flex-wrap: wrap; }
+    .radis_tablet_flow .o_group { column-gap: .75rem; }
+}
+@media (max-width: 575px) {
+    .radis_tablet_flow .radis_embedded_cards .o_kanban_record { flex-basis: 100%; }
+    .radis_tablet_flow .o_statusbar_buttons { width: 100%; }
+    .radis_tablet_flow .o_statusbar_buttons .btn { flex: 1 1 135px; }
+}
