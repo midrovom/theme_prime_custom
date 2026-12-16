@@ -6,7 +6,7 @@ from ..models.config import SUP
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
-from ..models.packaging_logic import decompose, target_summary, display_number
+from ..models.packaging_logic import decompose, compact_quantity, loose_needed
 
 
 class PendingPlan(models.TransientModel):
@@ -55,34 +55,39 @@ class PickOperation(models.TransientModel):
     pack_pallet_factor=fields.Float('Cantidad ERP por pallet',digits=(18,6),readonly=True)
     pack_box_factor=fields.Float('Cantidad ERP por caja',digits=(18,6),readonly=True)
     pack_plate_factor=fields.Float('Cantidad ERP por placa',digits=(18,6),readonly=True)
-    pack_pallets=fields.Float('Pallets completos',digits=(18,6))
-    pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
-    pack_plates=fields.Float('Placas adicionales',digits=(18,6))
-    pack_extra=fields.Float('Cantidad suelta (unidad ERP)',digits=(18,6))
+    pack_pallets=fields.Float('Pallets',digits=(18,6))
+    pack_boxes=fields.Float('Cajas',digits=(18,6))
+    pack_plates=fields.Float('Placas',digits=(18,6))
+    pack_extra=fields.Float('Cantidad suelta',digits=(18,6))
     pack_total=fields.Float('Total equivalente (unidad ERP)',compute='_pack_preview',digits=(18,6))
     pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
     pack_target=fields.Char('Objetivo pendiente',compute='_pack_preview')
-    pack_factors_text=fields.Char('Equivalencias disponibles',compute='_pack_preview')
+    pack_entry_text=fields.Char('A registrar',compute='_pack_preview')
+    pack_after_text=fields.Char('Queda pendiente',compute='_pack_preview')
+    total_summary=fields.Char('Total de la tarea',compute='_pack_preview')
+    show_loose=fields.Boolean(compute='_pack_preview')
     pack_after=fields.Float('Saldo después de registrar',compute='_pack_preview',digits=(18,6))
 
-    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial','mode','remaining')
+    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','task_id','unit','requires_serial','mode','remaining','picked','consolidated','task_id.assigned')
     def _pack_preview(self):
         for w in self:
             packaging.preview(w,w)
-            w.pack_target = False
-            w.pack_factors_text = False
-            w.pack_after = 0
-            if w.mode == 'pick' and not w.requires_serial:
-                factors = (w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor)
-                unit = 'm²' if w.unit == 'm2' else 'unidad ERP'
-                w.pack_target = target_summary(w.remaining, factors, unit)
-                w.pack_factors_text = ' · '.join('%s: %s' % (label, display_number(f)+' '+unit if f>0 else 'sin factor')
-                    for label,f in zip(('Por pallet','Por caja','Por placa'),factors))
-                w.pack_after = round(w.remaining-w.pack_total,6)
-                if not w.pack_error and w.pack_total > w.remaining:
-                    w.pack_error = _('La cantidad supera lo pendiente de esta tarea. Reduzca los embalajes o la cantidad suelta.')
-                elif not w.pack_error and w.pack_total <= 0:
-                    w.pack_error = _('Ingrese una cantidad mayor a cero.')
+            f=(w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor)
+            cap=round(w.picked-w.consolidated,6) if w.mode in ('correct','consolidate') else w.remaining
+            w.pack_target=compact_quantity(cap,f,w.unit)
+            w.total_summary=compact_quantity(w.task_id.assigned,f,w.unit)
+            w.pack_entry_text=w.pack_after_text=False
+            w.show_loose=loose_needed(cap,f,w.pack_extra)
+            w.pack_after=round(cap-w.pack_total,6)
+            if w.mode in ('shortage','defer') or (w.requires_serial and w.mode!='transfer') or w.pack_error:
+                continue
+            if w.pack_total>cap:
+                w.pack_error=_('La cantidad supera lo pendiente.')
+            elif w.pack_total<=0:
+                w.pack_error=_('Ingrese una cantidad mayor a cero.')
+            else:
+                w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
+                w.pack_after_text=compact_quantity(w.pack_after,f,w.unit)
 
     @api.model_create_multi
     def create(self,vals_list):
@@ -93,9 +98,10 @@ class PickOperation(models.TransientModel):
                 vals.update(packaging.factor_values(rec.sudo().order_line_id))
                 if not rec.requires_serial:
                     vals.setdefault('quantity_mode','packages')
-                    if vals.get('mode') == 'pick' and vals['quantity_mode'] == 'packages' and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
-                        # Prefill only the outstanding quantity of this task, not the document total.
-                        counts = decompose(vals.get('quantity') or rec.remaining, (vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor']))
+                    if vals.get('mode') in ('pick','transfer','consolidate') and vals['quantity_mode'] == 'packages' and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
+                        # Prefill the outstanding quantity of this operation. Corrections start blank.
+                        cap=round(rec.picked-rec.consolidated,6) if vals['mode']=='consolidate' else rec.remaining
+                        counts = decompose(vals.get('quantity',cap), (vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor']))
                         vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'),map(float,counts))))
                     elif vals.get('quantity') and not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
                         vals.setdefault('pack_extra',vals['quantity'])
@@ -107,8 +113,7 @@ class PickOperation(models.TransientModel):
 
     def _open(self):
         action = open_wizard(self)
-        if self.mode == 'pick':
-            action['name'] = _('Registrar recogida')
+        action['name'] = {'pick': _('Registrar recogida'), 'consolidate': _('Consolidar'), 'correct': _('Corregir cantidad'), 'transfer': _('Reasignar saldo'), 'shortage': _('Reportar faltante'), 'defer': _('Aplazar saldo')}.get(self.mode, action['name'])
         return action
 
     def action_apply(self):

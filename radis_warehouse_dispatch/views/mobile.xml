@@ -24,11 +24,9 @@
      <div class="radis_card_title text-break"><field name="product_id"/></div>
      <div class="radis_card_meta">Doc. <field name="document_number"/> · <field name="control_id"/></div>
      <div class="radis_card_meta fw-semibold"><i class="fa fa-map-marker me-1" title="Sector"/><field name="visual_sector_path"/></div>
-     <div class="radis_card_meta"><field name="user_id"/> · <field name="priority"/></div><div class="radis_card_meta">Preparación: <field name="scheduled_start"/> · <field name="queue_label"/></div>
-     <div class="radis_card_meta fw-semibold"><field name="schedule_status"/> · Atraso: <field name="overdue_days"/> días</div><div class="radis_card_metric"><span>Por preparar · <field name="unit"/></span><strong><field name="remaining"/></strong></div>
-     <div t-if="!record.requires_serial.raw_value" class="radis_queue_packaging"><field name="remaining_packaging"/></div><div class="d-flex flex-wrap justify-content-between gap-2" groups="radis_warehouse_dispatch.group_supervisor"><span>Asignado: <field name="assigned"/></span><span>Preparado: <field name="picked"/></span></div>
-     <div t-if="record.requires_serial.raw_value" class="small fw-semibold text-warning mt-1">Requiere escaneo de serie</div>
-     <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Ir a ubicación / preparar" class="btn btn-primary radis_touch mt-2">Ir a ubicación / preparar</button></t>
+     <div class="radis_card_meta"><field name="user_id"/> · <field name="priority"/></div><div class="radis_card_meta"><field name="scheduled_start"/> · <field name="queue_label"/></div>
+     <div t-if="record.overdue_days.raw_value &gt; 0" class="radis_card_meta text-danger">Atrasada: <field name="overdue_days"/> días</div><div class="radis_card_meta radis_min_card_total"><span>Por recoger</span><div class="fw-semibold"><field name="remaining_summary"/></div></div><div class="radis_card_meta"><span>Total tarea</span><div class="fw-semibold"><field name="assigned_summary"/></div></div><div t-if="record.requires_serial.raw_value" class="small fw-semibold text-warning mt-1">Requiere escaneo de serie</div>
+     <t t-if="record.can_operate.raw_value"><button name="action_visual_pick" type="object" string="Preparar" class="btn btn-primary radis_touch mt-2">Preparar</button></t>
      <div t-if="record.deferred.raw_value" class="alert alert-warning py-2 mt-2">Saldo para próximo envío</div><button t-if="!record.can_operate.raw_value" name="action_visual_pick" type="object" class="btn btn-outline-secondary radis_touch mt-2" groups="radis_warehouse_dispatch.group_supervisor" string="Ver mapa de recogida">Ver mapa de recogida</button>
      </t></templates>
    </kanban>

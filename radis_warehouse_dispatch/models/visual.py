@@ -1,6 +1,6 @@
 """Visual responsibility management and task-specific collection map."""
 from collections import defaultdict
-from .packaging_logic import suggestion, target_parts, target_summary
+from .packaging_logic import suggestion, target_parts, compact_breakdown, compact_quantity
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 from .config import OP, SUP, ADM, require
@@ -208,17 +208,23 @@ class VisualTask(models.Model):
     visual_sector_path = fields.Char(related='sector_id.full_code', string='Ruta física', readonly=True)
     assigned_packaging = fields.Char('Asignado en embalajes', compute='_compute_task_packaging')
     remaining_packaging = fields.Char('Por recoger en embalajes', compute='_compute_task_packaging')
+    assigned_summary = fields.Char('Total de la tarea',compute='_compute_task_packaging')
+    remaining_summary = fields.Char('Pendiente',compute='_compute_task_packaging')
 
     @api.depends('assigned', 'remaining', 'requires_serial', 'unit', 'order_line_id')
     def _compute_task_packaging(self):
         for t in self:
             t.assigned_packaging = t.remaining_packaging = False
+            t.assigned_summary=compact_quantity(t.assigned,(0,0,0),t.unit)
+            t.remaining_summary=compact_quantity(t.remaining,(0,0,0),t.unit)
             if not t.order_line_id or t.requires_serial:
                 continue
             factors = t.order_line_id.sudo()._packaging_factors()
             unit = 'm²' if t.unit == 'm2' else 'unidad ERP'
-            t.assigned_packaging = target_summary(t.assigned, factors, unit)
-            t.remaining_packaging = target_summary(t.remaining, factors, unit)
+            t.assigned_packaging = compact_breakdown(t.assigned, factors, unit)
+            t.remaining_packaging = compact_breakdown(t.remaining, factors, unit)
+            t.assigned_summary=compact_quantity(t.assigned,factors,t.unit)
+            t.remaining_summary=compact_quantity(t.remaining,factors,t.unit)
 
 
     def _visual_read_guard(self):
@@ -240,7 +246,7 @@ class VisualTask(models.Model):
         locations = self.env['radis.warehouse.node'].search([('parent_id', '=', sector.id), ('level', '=', 'location')]) if sector else self.env['radis.warehouse.node']
         unit_labels = dict(self._fields['unit']._description_selection(self.env))
         factors = self.order_line_id.sudo()._packaging_factors() if not self.requires_serial else (0,0,0)
-        base_unit = 'm²' if self.unit == 'm2' else 'unidad ERP'
+        base_unit = 'm²' if self.unit == 'm2' else (self.unit or 'unidad')
         return {'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
                 'document': self.document_number, 'warehouse': self.control_id.display_name,
                 'root': sector.physical_root_id.name if sector else self.control_id.physical_root_id.name,
@@ -248,8 +254,9 @@ class VisualTask(models.Model):
                 'sector_path': sector.full_code if sector else '', 'sector_note': sector.note if sector else '',
                 'assigned': self.assigned, 'picked': self.picked, 'remaining': self.remaining, 'unit': unit_labels.get(self.unit, self.unit),
                 'packaging_hint': suggestion(self.remaining, factors, base_unit) if not self.requires_serial else '',
-                'packaging_parts': target_parts(self.remaining, factors, base_unit) if not self.requires_serial else [],
+                'packaging_parts': [p for p in target_parts(self.remaining, factors, base_unit) if p['available'] and p['value'] != '0'] if not self.requires_serial and any(factors) else [],
                 'base_unit': base_unit,
+                'assigned_summary': compact_quantity(self.assigned,factors,base_unit),
                 'can_manage': self.env.user.has_group(SUP),
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),

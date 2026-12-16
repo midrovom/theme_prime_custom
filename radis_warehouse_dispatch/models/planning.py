@@ -347,6 +347,9 @@ class PickOrderLine(models.Model):
     pending_collection_qty=fields.Float('Por recoger',compute='_subdispatch_balance',digits=(18,6))
     deferred_collection_qty=fields.Float('Pendiente por faltante',compute='_subdispatch_balance',digits=(18,6))
     erp_pending_text=fields.Char('Saldo documento ERP (última carga)',compute='_subdispatch_balance')
+    erp_pending_qty=fields.Float(compute='_subdispatch_balance',digits=(18,6))
+    erp_pending_known=fields.Boolean(compute='_subdispatch_balance')
+    erp_pending_stale=fields.Boolean(compute='_subdispatch_balance')
 
     @api.depends('planned','task_ids.assigned','task_ids.picked','task_ids.remaining','task_ids.released','task_ids.deferred','order_id.dispatch_ids.state')
     def _subdispatch_balance(self):
@@ -370,7 +373,10 @@ class PickOrderLine(models.Model):
                 snapshots[order.id]=(rows,stale)
             rows,stale=snapshots[order.id]
             row=rows.get(line.line_key)
-            value=str(row['cantidad_pendiente']) if row and row.get('sku')==line.sku else _('No figura con saldo en la carga')
+            line.erp_pending_known=bool(row and row.get('sku')==line.sku)
+            line.erp_pending_qty=float(row['cantidad_pendiente']) if line.erp_pending_known else 0
+            line.erp_pending_stale=bool(stale)
+            value=str(row['cantidad_pendiente']) if line.erp_pending_known else _('No figura con saldo en la carga')
             line.erp_pending_text=('%s — %s'%(value,_('requiere sincronizar'))) if stale else value
 
     def write(self,vals):
@@ -379,6 +385,10 @@ class PickOrderLine(models.Model):
             for l in self:
                 l.order_id._guard(); l.order_id._lock()
                 if l.order_id.state!='draft' or amount(vals['planned'],l.unit,l.requires_serial)>l.pending: raise UserError(_('Cantidad o estado inválido.'))
+                if vals['planned']:
+                    latest=next((r for r in l.order_id._cached_detail()['productos'] if r['linea_id']==l.line_key),{})
+                    if latest.get('sku')!=l.sku or latest.get('unidad')!=l.unit or latest.get('requiere_serie')!=l.requires_serial or amount(vals['planned'],l.unit,l.requires_serial)>latest.get('cantidad_pendiente',0):
+                        raise UserError(_('La cantidad supera el saldo ERP vigente o el producto cambió.'))
                 if round(sum(l.task_ids.mapped('assigned')),6)>amount(vals['planned'],l.unit,l.requires_serial):
                     raise UserError(_('La cantidad no puede ser menor a las tareas ya distribuidas.'))
         return super().write(vals)

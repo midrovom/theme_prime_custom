@@ -6,33 +6,53 @@ from ..models.workflow import local_today, window
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
-from ..models.packaging_logic import decompose, readable_packaging
+from ..models.packaging_logic import decompose, compact_quantity, compact_breakdown, loose_needed
 
 PRIORITIES=[('0','Normal'),('1','Alta'),('2','Urgente')]
 
 
 class AllocateTask(models.TransientModel):
     _name='radis.pick.allocate.wizard'
-    _description='Distribuir preparación por sector, fecha y responsable'
+    _description='Cantidad a preparar'
     line_id=fields.Many2one('radis.pick.order.line',required=True,readonly=True)
     task_id=fields.Many2one('radis.pick.task',readonly=True)
-    mode=fields.Selection([('plan','Fijar cantidad total de planificación'),('add','Agregar tarea'),('schedule','Reprogramar saldo actual'),('split','Dividir / reasignar saldo'),('unallocate','Liberar saldo para otra planificación')],required=True,default='add')
+    mode=fields.Selection([('plan','Cantidad del plan'),('add','Agregar tarea'),('schedule','Solo programar fecha / prioridad'),('split','Dividir / reasignar'),('unallocate','Liberar saldo')],required=True,default='add')
     quantity=fields.Float('Cantidad a preparar o redistribuir',digits=(18,6))
     quantity_mode=fields.Selection([('direct','Cantidad en unidad ERP'),('packages','Pallets + cajas + placas + cantidad suelta')],string='Forma de ingresar',default='direct',required=True)
     pack_pallet_factor=fields.Float('Cantidad ERP por pallet',digits=(18,6),readonly=True)
     pack_box_factor=fields.Float('Cantidad ERP por caja',digits=(18,6),readonly=True)
     pack_plate_factor=fields.Float('Cantidad ERP por placa',digits=(18,6),readonly=True)
-    pack_pallets=fields.Float('Pallets completos',digits=(18,6))
-    pack_boxes=fields.Float('Cajas adicionales',digits=(18,6))
-    pack_plates=fields.Float('Placas adicionales',digits=(18,6))
-    pack_extra=fields.Float('Cantidad suelta (unidad ERP)',digits=(18,6))
+    pack_pallets=fields.Float('Pallets',digits=(18,6))
+    pack_boxes=fields.Float('Cajas',digits=(18,6))
+    pack_plates=fields.Float('Placas',digits=(18,6))
+    pack_extra=fields.Float('Cantidad suelta',digits=(18,6))
     pack_total=fields.Float('Total equivalente (unidad ERP)',compute='_pack_preview',digits=(18,6))
     pack_error=fields.Char('Validación de equivalencia',compute='_pack_preview')
 
-    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','line_id','unit','requires_serial')
+    pack_entry_text=fields.Char('A preparar',compute='_pack_preview')
+    pack_after_text=fields.Char('Queda pendiente',compute='_pack_preview')
+    show_loose=fields.Boolean(compute='_pack_preview')
+
+    @api.depends('quantity_mode','quantity','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','line_id','unit','requires_serial','mode','pending','remaining','limit','allocated','task_id')
     def _pack_preview(self):
         for w in self:
             packaging.preview(w,w)
+            f=(w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor)
+            cap=w.remaining if w.task_id else w.limit
+            w.pack_entry_text=False
+            w.pack_after_text=False
+            w.show_loose=loose_needed(cap,f,w.pack_extra)
+            if w.mode=='schedule' or w.pack_error:
+                continue
+            if w.pack_total>cap:
+                w.pack_error=_('La cantidad supera el saldo disponible.')
+            elif w.pack_total<0 or (w.mode!='plan' and not w.pack_total):
+                w.pack_error=_('Ingrese una cantidad mayor a cero.')
+            elif w.mode=='plan' and w.pack_total<w.allocated:
+                w.pack_error=_('No puede reducir el total por debajo de las tareas asignadas.')
+            else:
+                w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
+                w.pack_after_text=compact_quantity(round(cap-w.pack_total,6),f,w.unit)
 
     @api.model_create_multi
     def create(self,vals_list):
@@ -64,21 +84,31 @@ class AllocateTask(models.TransientModel):
     allocated=fields.Float(related='line_id.allocated')
     remaining=fields.Float(related='task_id.remaining')
     limit=fields.Float('Saldo disponible para agregar',compute='_limit',digits=(18,6))
-    packaging_available=fields.Char('Equivalencia del saldo',compute='_pack_available')
+    packaging_available=fields.Char('Saldo disponible',compute='_pack_available')
+    total_summary=fields.Char('Total del plan',compute='_pack_available')
 
-    @api.depends('mode','pending','planned','remaining','limit','pack_pallet_factor','pack_box_factor','pack_plate_factor','unit','requires_serial')
+    @api.depends('mode','pending','planned','remaining','limit','pack_pallet_factor','pack_box_factor','pack_plate_factor','unit','requires_serial','task_id.assigned','task_id')
     def _pack_available(self):
         for w in self:
-            qty = w.remaining if w.task_id else w.pending if w.mode == 'plan' else w.limit
-            w.packaging_available = False if w.requires_serial else readable_packaging(qty, (w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor), 'm²' if w.unit=='m2' else (w.unit or 'unidad ERP'))
+            qty = w.remaining if w.task_id else w.limit
+            f=(w.pack_pallet_factor,w.pack_box_factor,w.pack_plate_factor)
+            w.packaging_available=compact_quantity(qty,f,w.unit)
+            w.total_summary=compact_quantity(w.task_id.assigned if w.task_id else w.planned if w.mode!='plan' else w.limit,f,w.unit)
 
     @api.depends('line_id','task_id','mode')
     def _limit(self):
         for w in self:
             w.limit=0
-            if w.line_id and not w.task_id and w.mode!='plan':
-                w.line_id.order_id._guard()
-                w.limit=w.line_id._allocation_limit()
+            if w.line_id and not w.task_id:
+                line=w.line_id
+                line.order_id._guard()
+                if w.mode=='plan':
+                    latest=next((r for r in line.order_id._cached_detail()['productos'] if r['linea_id']==line.line_key),{})
+                    if latest.get('sku')!=line.sku or latest.get('unidad')!=line.unit or latest.get('requiere_serie')!=line.requires_serial:
+                        raise UserError(_('El producto cambió. Actualice los pendientes.'))
+                    w.limit=min(line.pending,latest.get('cantidad_pendiente',0))
+                else:
+                    w.limit=line._allocation_limit()
 
     @api.depends('line_id','sector_id')
     def _allowed(self):
@@ -195,8 +225,16 @@ class SelectRelease(models.TransientModel):
             raise UserError(_('Seleccione al menos una tarea sin duplicados.'))
         if any(l.task_id.order_id!=self.order_id for l in lines):
             raise UserError(_('Hay tareas que no pertenecen a esta orden.'))
-        return self.order_id.action_release(task_ids=lines.mapped('task_id').ids,
-            task_quantities={str(l.task_id.id):l.quantity for l in lines})
+        self.order_id._lock()
+        quantities={}
+        for l in lines:
+            t=l.task_id
+            t.check_access('read')
+            n=l.quantity if t.requires_serial else amount(packaging.calculate(l,t.order_line_id,verify=True),t.unit,False)
+            if not 0<n<=round(t.consolidated-t.released,6):
+                raise UserError(_('La cantidad de salida supera lo disponible o es cero.'))
+            quantities[str(t.id)]=n
+        return self.order_id.action_release(task_ids=lines.mapped('task_id').ids,task_quantities=quantities)
 
 
 class SelectReleaseLine(models.TransientModel):
@@ -215,24 +253,69 @@ class SelectReleaseLine(models.TransientModel):
     quantity=fields.Float('Enviar ahora',digits=(18,6))
     remaining=fields.Float('Queda para otra salida',compute='_available',digits=(18,6))
     packaging_available=fields.Char('Disponible en embalajes',compute='_packaging_summary')
-    packaging_out=fields.Char('Embalajes de esta salida',compute='_packaging_summary')
+    packaging_out=fields.Char('Enviar ahora',compute='_packaging_summary')
+    after_summary=fields.Char('Queda pendiente',compute='_packaging_summary')
+    total_summary=fields.Char('Disponible',compute='_packaging_summary')
+    quantity_mode=fields.Selection([('direct','Unidad'),('packages','Embalajes')],default='packages',required=True)
+    pack_pallet_factor=fields.Float(digits=(18,6),readonly=True)
+    pack_box_factor=fields.Float(digits=(18,6),readonly=True)
+    pack_plate_factor=fields.Float(digits=(18,6),readonly=True)
+    pack_pallets=fields.Float('Pallets',digits=(18,6))
+    pack_boxes=fields.Float('Cajas',digits=(18,6))
+    pack_plates=fields.Float('Placas',digits=(18,6))
+    pack_extra=fields.Float('Cantidad suelta',digits=(18,6))
+    pack_error=fields.Char(compute='_packaging_summary')
+    show_loose=fields.Boolean(compute='_packaging_summary')
 
-    @api.depends('task_id','available','quantity','include','unit','requires_serial')
+    @api.model_create_multi
+    def create(self,vals_list):
+        for vals in vals_list:
+            t=self.env['radis.pick.task'].browse(vals.get('task_id') or []).exists()
+            if t:
+                t.check_access('read')
+                vals.update(packaging.factor_values(t.order_line_id))
+                vals['quantity_mode']='direct' if t.requires_serial else 'packages'
+                if not t.requires_serial and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
+                    f=(vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor'])
+                    vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'),map(float,decompose(vals.get('quantity',0),f)))))
+        return super().create(vals_list)
+
+    @api.onchange('pack_pallets','pack_boxes','pack_plates','pack_extra')
+    def _change_packages(self):
+        for l in self:
+            if l.task_id and not l.requires_serial:
+                try:
+                    l.quantity=packaging.calculate(l,l)
+                except UserError:
+                    l.quantity=0
+
+    @api.depends('task_id','available','quantity','include','unit','requires_serial','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','quantity_mode')
     def _packaging_summary(self):
         for l in self:
-            l.packaging_available = l.packaging_out = False
-            if l.task_id and not l.requires_serial:
-                l.task_id.check_access('read')
-                f = l.task_id.order_line_id._packaging_factors()
-                u = 'm²' if l.unit=='m2' else (l.unit or 'unidad ERP')
-                l.packaging_available = readable_packaging(l.available,f,u)
-                l.packaging_out = readable_packaging(l.quantity if l.include else 0,f,u)
+            f=(l.pack_pallet_factor,l.pack_box_factor,l.pack_plate_factor)
+            l.pack_error=False
+            l.total_summary=compact_quantity(l.available,f,l.unit)
+            l.packaging_available=compact_breakdown(l.available,f,l.unit)
+            l.show_loose=loose_needed(l.available,f,l.pack_extra)
+            l.packaging_out=l.after_summary=False
+            try:
+                n=(l.quantity if l.requires_serial else packaging.calculate(l,l)) if l.include else 0
+                if l.include and not 0<n<=l.available:
+                    raise UserError(_('Ingrese una cantidad positiva que no supere lo disponible.'))
+                l.packaging_out=compact_quantity(n,f,l.unit)
+                l.after_summary=compact_quantity(round(l.available-n,6),f,l.unit)
+            except UserError as exc:
+                l.pack_error=str(exc)
 
-    @api.depends('task_id.consolidated','task_id.released','quantity','include')
+    @api.depends('task_id.consolidated','task_id.released','quantity','include','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','quantity_mode','requires_serial')
     def _available(self):
         for l in self:
             l.available=max(0,round(l.task_id.consolidated-l.task_id.released,6))
-            l.remaining=round(l.available-(l.quantity if l.include else 0),6)
+            try:
+                n=(l.quantity if l.requires_serial else packaging.calculate(l,l)) if l.include else 0
+            except UserError:
+                n=0
+            l.remaining=round(l.available-n,6)
 
 
 

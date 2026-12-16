@@ -127,3 +127,31 @@
     .radis_tablet_flow .o_statusbar_buttons { width: 100%; }
     .radis_tablet_flow .o_statusbar_buttons .btn { flex: 1 1 135px; }
 }
+
+// R1.16: compact quantity entry. Never stretch numeric inputs to the modal width.
+.radis_min_qty {
+    .radis_min_product { font-size: 1.15rem; font-weight: 700; margin: 0 0 .65rem; overflow-wrap: anywhere; }
+    .radis_min_summary, .radis_min_result { display: grid; grid-template-columns: repeat(auto-fit,minmax(190px,1fr)); gap: .5rem; padding: .65rem; border: 1px solid var(--border-color, #d5ddd8); border-radius: .65rem; margin: .4rem 0 .75rem; }
+    .radis_min_summary { background: rgba(25,135,84,.07); }
+    .radis_min_metric { min-width: 0; display: flex; flex-direction: column; gap: .2rem; }
+    .radis_min_metric > span { font-size: .8rem; font-weight: 500; opacity: .85; }
+    .radis_min_metric .o_field_widget { font-size: 1rem; font-weight: 650; white-space: normal; overflow-wrap: anywhere; max-width: 100%; }
+    .radis_min_inputs { display: grid; grid-template-columns: repeat(auto-fit,minmax(100px,1fr)); gap: .65rem; margin: .55rem 0; }
+    .radis_min_input { display: flex; flex-direction: column; min-width: 0; gap: .25rem; }
+    .radis_min_input .o_form_label { font-size: .9rem; font-weight: 600; }
+    .radis_min_input .o_field_widget { width: 100%; min-width: 0; }
+    .radis_pick_input input { width: 100%; min-height: 48px; border: 1px solid #a9b7b1; border-radius: .5rem; padding: .35rem .6rem; font-size: 1.15rem; text-align: right; }
+    .o_group { margin-bottom: .4rem; }
+    .o_input, footer .btn { min-height: 44px; }
+    .text-danger { grid-column: 1 / -1; font-weight: 600; }
+    @media (max-width: 575px) {
+        .radis_min_inputs { grid-template-columns: repeat(2,minmax(0,1fr)); }
+        .radis_min_summary,.radis_min_result { grid-template-columns: 1fr; }
+    }
+}
+.radis_release_tablet .radis_min_summary { display: grid; gap: .45rem; }
+.radis_release_tablet .radis_min_metric { display: flex; flex-direction: column; gap: .15rem; }
+.radis_release_tablet .radis_min_metric > span { font-size: .8rem; }
+.radis_release_tablet .radis_min_metric .o_field_widget { font-weight: 600; overflow-wrap: anywhere; }
+.radis_min_qty .radis_min_inputs { max-width: 670px; }
+.radis_dispatch_cards .radis_min_card_total { border: 1px solid rgba(25,135,84,.18); background: rgba(25,135,84,.06); border-radius: .5rem; padding: .55rem; margin: .45rem 0; }

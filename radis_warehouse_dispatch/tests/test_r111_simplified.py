@@ -32,7 +32,7 @@ class SimpleDispatchTests(unittest.TestCase):
             r=ET.parse(ROOT/path).find(f'.//record[@id="{rid}"]')
             for n in ('pack_pallets','pack_boxes','pack_plates','pack_extra'):
                 self.assertIsNotNone(r.find(f'.//field[@name="{n}"]'))
-            g=next(g for g in r.iter('group') if g.find('field[@name="pack_pallets"]') is not None)
+            g=r.find('.//div[@class="radis_min_inputs"]')
             self.assertNotIn("unit != 'm2'",g.get('invisible',''))
     def test_operator_card_one_action_and_supervisor_mutations_protected(self):
         r=ET.parse(ROOT/'views/mobile.xml').find('.//record[@id="view_pick_task_kanban"]')
@@ -73,6 +73,6 @@ class SimpleDispatchTests(unittest.TestCase):
         for name in ('action_choose_allocation','action_choose_release'):
             self.assertIsNotNone(root.find(f'.//header/button[@name="{name}"]'))
         r=ET.parse(ROOT/'views/task_planning.xml').find('.//record[@id="view_pick_release_select"]')
-        self.assertIsNotNone(r.find('.//list/field[@name="quantity"]'))
-        self.assertIsNotNone(r.find('.//list/field[@name="remaining"]'))
+        self.assertIsNotNone(r.find('.//list/field[@name="packaging_out"]'))
+        self.assertIsNotNone(r.find('.//list/field[@name="after_summary"]'))
         self.assertIn('task_quantities',src('wizard/task_planning.py','SelectRelease','action_apply'))

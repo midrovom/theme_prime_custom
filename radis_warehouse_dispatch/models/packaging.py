@@ -1,6 +1,6 @@
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
-from .packaging_logic import factor, number, readable_packaging
+from .packaging_logic import factor, number, compact_breakdown, compact_quantity
 
 
 class PlateFactor(models.Model):
@@ -30,19 +30,34 @@ class PlateFactor(models.Model):
 class OrderLinePackaging(models.Model):
     _inherit = 'radis.pick.order.line'
 
+    order_status = fields.Selection(related='order_id.state')
     pending_packaging = fields.Char('Pendiente en embalajes', compute='_compute_packaging_display')
     planned_packaging = fields.Char('A preparar en embalajes', compute='_compute_packaging_display')
 
-    @api.depends('pending','planned','sku','unit','requires_serial','order_id.control_id','order_id.document_id')
+    planned_summary = fields.Char('Total a preparar',compute='_compute_packaging_display')
+    plan_balance_packaging = fields.Char('Saldo del plan', compute='_compute_packaging_display')
+    pending_collection_packaging = fields.Char('Por recoger', compute='_compute_packaging_display')
+    erp_pending_summary = fields.Char('Pendiente ERP',compute='_compute_packaging_display')
+    free_plan_packaging = fields.Char('Por asignar', compute='_compute_packaging_display')
+
+    @api.depends('pending','planned','sku','unit','requires_serial','order_id.control_id','order_id.document_id','plan_balance_qty','pending_collection_qty','allocated','erp_pending_qty','erp_pending_known','erp_pending_stale')
     def _compute_packaging_display(self):
         for line in self:
             line.pending_packaging = line.planned_packaging = False
-            if line.requires_serial or not line.order_id:
+            line.planned_summary = line.plan_balance_packaging = line.pending_collection_packaging = line.free_plan_packaging = line.erp_pending_summary = False
+            if not line.order_id:
                 continue
-            f = line._packaging_factors()
+            f = line._packaging_factors() if not line.requires_serial else (0,0,0)
             unit = 'm²' if line.unit == 'm2' else (line.unit or 'unidad ERP')
-            line.pending_packaging = readable_packaging(line.pending,f,unit)
-            line.planned_packaging = readable_packaging(line.planned,f,unit)
+            line.pending_packaging = compact_breakdown(line.pending,f,unit)
+            line.planned_packaging = compact_breakdown(line.planned,f,unit)
+            line.planned_summary = compact_quantity(line.planned,f,unit)
+            line.plan_balance_packaging = compact_quantity(line.plan_balance_qty,f,unit)
+            line.pending_collection_packaging = compact_quantity(line.pending_collection_qty,f,unit)
+            line.free_plan_packaging = compact_quantity(max(0,round(line.planned-line.allocated,6)),f,unit)
+            line.erp_pending_summary = compact_quantity(line.erp_pending_qty,f,unit) if line.erp_pending_known else _('No figura en la última carga')
+            if line.erp_pending_stale:
+                line.erp_pending_summary += ' · '+_('Sincronizar ERP')
 
     def _packaging_factors(self):
         """Private: caller must check access on the line or its assigned task first."""
@@ -85,11 +100,18 @@ class PendingLinePackaging(models.Model):
 
     pending_packaging = fields.Char('Pendiente en embalajes', compute='_compute_pending_packaging')
 
-    @api.depends('pending','unit','sku','serial_status','source_data')
+    sold_packaging = fields.Char('Total del documento',compute='_compute_pending_packaging')
+    sold_summary = fields.Char('Total documento',compute='_compute_pending_packaging')
+    pending_summary = fields.Char('Pendiente',compute='_compute_pending_packaging')
+
+    @api.depends('pending','sold','unit','sku','serial_status','source_data')
     def _compute_pending_packaging(self):
         # Only expose the decomposition of the authorized line, never the restricted JSON.
         for line in self:
-            line.pending_packaging = False
+            line.sold_packaging = line.pending_packaging = False
+            base_unit=(line.unit or 'unidad').strip().lower()
+            line.sold_summary=compact_quantity(line.sold,(0,0,0),base_unit)
+            line.pending_summary=compact_quantity(line.pending,(0,0,0),base_unit)
             if line.serial_status != 'no' or not line.document_ref:
                 continue
             data = line.sudo().source_data or {}
@@ -106,22 +128,30 @@ class PendingLinePackaging(models.Model):
                     ('company_id','=',line.document_ref.company_id.id),('sku','=',line.sku)],limit=1)
                 if conf and (unit in ('m2','m²') or conf.other_unit_confirmed):
                     l = factor(conf.plate_factor)
-            line.pending_packaging = readable_packaging(line.pending,(p,b,l),'m²' if unit in ('m2','m²') else (unit or 'unidad ERP'))
+            unit = 'm²' if unit in ('m2','m²') else (unit or 'unidad')
+            line.pending_packaging = compact_breakdown(line.pending,(p,b,l),unit)
+            line.sold_packaging = compact_breakdown(line.sold,(p,b,l),unit)
+            line.sold_summary=compact_quantity(line.sold,(p,b,l),unit)
+            line.pending_summary=compact_quantity(line.pending,(p,b,l),unit)
 
 
 class DispatchLinePackaging(models.Model):
     _inherit = 'radis.dispatch.line'
 
     outgoing_packaging = fields.Char('Embalajes de esta salida', compute='_compute_outgoing_packaging')
+    outgoing_summary = fields.Char('En esta salida',compute='_compute_outgoing_packaging')
 
     @api.depends('picked','sku','line_key','requires_serial','unit','dispatch_id.pick_order_id')
     def _compute_outgoing_packaging(self):
         for line in self:
             line.outgoing_packaging = False
+            line.outgoing_summary=compact_quantity(line.picked,(0,0,0),line.unit)
             if line.requires_serial or not line.picked:
                 continue
             # Read only the exact related order's SKU. No cross-company/catalog guessing.
             order = line.sudo().dispatch_id.pick_order_id
             matches = order.line_ids.filtered(lambda r: r.line_key == line.line_key and r.sku == line.sku and r.unit == line.unit)
             if len(matches) == 1:
-                line.outgoing_packaging = readable_packaging(line.picked,matches._packaging_factors(),'m²' if line.unit=='m2' else (line.unit or 'unidad ERP'))
+                f=matches._packaging_factors()
+                line.outgoing_packaging = compact_breakdown(line.picked,f,'m²' if line.unit=='m2' else (line.unit or 'unidad'))
+                line.outgoing_summary=compact_quantity(line.picked,f,line.unit)

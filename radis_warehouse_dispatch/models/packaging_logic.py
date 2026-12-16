@@ -114,3 +114,31 @@ def target_summary(quantity, factors, unit='unidad ERP'):
                           for part in target_parts(quantity, factors, unit))
     except ValueError:
         return 'Cantidad o equivalencia inválida'
+
+
+def compact_breakdown(quantity, factors, unit='unidad'):
+    """Only meaningful quantities, without unused packaging or technical factors."""
+    try:
+        p, b, l, loose = decompose(quantity, factors)
+    except ValueError:
+        return ''
+    if not any(factor(f) for f in factors):
+        return ''
+    parts = [f'{count} {singular if count == 1 else plural}'
+             for count, singular, plural in ((p,'pallet','pallets'),(b,'caja','cajas'),(l,'placa','placas')) if count]
+    if loose:
+        parts.append(f'{display_number(loose)} {unit} sueltos')
+    return ' + '.join(parts)
+
+
+def compact_quantity(quantity, factors, unit='unidad'):
+    """Base amount followed by its exact physical breakdown, without trailing zeroes."""
+    unit = 'm²' if unit == 'm2' else (unit or 'unidad')
+    total = f'{display_number(quantity)} {unit}'
+    detail = compact_breakdown(quantity, factors, unit)
+    return f'{total} · {detail}' if detail and any(factor(f) for f in factors) else total
+
+
+def loose_needed(quantity, factors, extra=0):
+    # Without a plate conversion the loose input is essential for partial boxes.
+    return not factor(factors[2]) or bool(decompose(quantity, factors)[3]) or bool(extra)
