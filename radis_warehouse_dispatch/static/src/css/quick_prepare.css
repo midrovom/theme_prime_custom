@@ -1,0 +1,68 @@
+/* R1.19.1: native CSS, no Sass mathematical functions or nested rules. */
+.radis_quick_prepare .radis_quick_title {
+    font-weight: 700;
+    font-size: 1.15rem;
+    margin: .35rem 0 .65rem;
+    overflow-wrap: anywhere;
+}
+.radis_quick_prepare .radis_quick_hint {
+    font-size: .875rem;
+    color: var(--body-color, inherit);
+    margin: .35rem 0;
+}
+.radis_quick_prepare .radis_quick_toolbar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: .4rem;
+}
+.radis_quick_prepare .radis_quick_toolbar .btn {
+    padding: .35rem .5rem;
+}
+.radis_quick_prepare .radis_quick_lines {
+    min-width: 0;
+    width: 100%;
+    overflow-x: auto;
+}
+.radis_quick_prepare .radis_quick_lines .o_list_renderer {
+    overflow-x: auto;
+}
+.radis_quick_prepare .radis_quick_lines td {
+    vertical-align: middle;
+}
+.radis_quick_prepare .radis_quick_lines .o_data_row input.o_input {
+    min-height: 44px;
+    min-width: 3.5rem;
+    font-size: 1.05rem;
+}
+.radis_quick_prepare .radis_quick_lines .o_field_radis_quantity_summary {
+    min-width: 7rem;
+    white-space: normal;
+}
+.radis_quick_prepare .radis_quick_result {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+.modal-dialog:has(.radis_quick_prepare .radis_quick_lines) {
+    width: calc(100vw - 24px);
+    max-width: 1300px;
+}
+@media (max-width: 768px) {
+    .modal-dialog:has(.radis_quick_prepare .radis_quick_lines) {
+        max-width: 100%;
+        width: 100%;
+        margin: 0;
+    }
+    .radis_quick_prepare .radis_quick_lines .o_list_table {
+        min-width: 740px;
+    }
+}
+.radis_quick_prepare .radis_quick_lines td[name="description"] {
+    white-space: normal;
+    overflow-wrap: anywhere;
+}
+.radis_quick_prepare .radis_quick_lines .o_field_boolean input {
+    min-width: 1.15rem;
+    min-height: 1.15rem;
+}
