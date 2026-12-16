@@ -6,7 +6,7 @@
  <record id="view_dispatch_form" model="ir.ui.view"><field name="name">radis.dispatch.form</field><field name="model">radis.dispatch</field><field name="arch" type="xml">
  <form class="radis_dispatch_mobile_form" create="0" edit="0" delete="0"><header>
  <button name="action_transport" type="object" string="Asignar transporte / confirmar" class="oe_highlight" groups="radis_warehouse_dispatch.group_supervisor" invisible="state != 'ready'"/>
- <button name="action_back_to_plan" type="object" string="Ver planificación" groups="radis_warehouse_dispatch.group_supervisor" invisible="not zone_planned"/>
+ <button name="action_restore_subdispatch" type="object" string="Restituir esta salida" groups="radis_warehouse_dispatch.group_supervisor" invisible="not zone_planned or state not in ('ready','cancelled')" confirm="¿Devolver las cantidades de esta salida a consolidación?"/><button name="action_back_to_plan" type="object" string="Ver planificación" groups="radis_warehouse_dispatch.group_supervisor" invisible="not zone_planned"/>
  <button name="action_refresh" type="object" string="Consultar saldo sincronizado" invisible="state not in ('preparing','ready')"/>
  <button name="action_ready" type="object" string="Guardar por confirmar" class="oe_highlight" invisible="state != 'preparing' or zone_planned"/>
  <button name="action_reopen" type="object" string="Reabrir preparación" invisible="state != 'ready' or zone_planned"/>

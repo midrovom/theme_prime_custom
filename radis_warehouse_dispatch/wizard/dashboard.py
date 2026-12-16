@@ -102,7 +102,7 @@ class DispatchDashboard(models.TransientModel):
         stages={'unplanned':pending,'draft':orders.filtered(lambda o:o.state=='draft'),
                 'picking':active.filtered(lambda o:any(t.remaining>0 and not t.deferred and (not t.scheduled_start or t.scheduled_start<=today) for t in o.task_ids)),
                 'consolidation':active.filtered(lambda o:o.pending_consolidation_count>0),
-                'release':active.filtered(lambda o:o.available_release_count>0 and o.current_dispatch_id.state in ('preparing','confirmed')),
+                'release':active.filtered(lambda o:o.available_release_count>0 and o.current_dispatch_id.state in ('preparing','ready','confirmed') and not o._output_blockers()),
                 'ready':ready,'no_transport':ready.filtered(lambda d:not d.transport_saved),
                 'future':orders.filtered(lambda o:any(t.remaining>0 and not t.deferred and t.scheduled_start and t.scheduled_start>today for t in o.task_ids) or (o.state=='draft' and o.scheduled_start and o.scheduled_start>today)),
                 'departure':dispatches.filtered(lambda d:d.state!='preparing' and d.departure_date and d.departure_date>today),
@@ -165,7 +165,9 @@ class DispatchDashboard(models.TransientModel):
             finished=int(bool(t.completed_at and start<=t.completed_at<end))
             if not (metric['picks'] or metric['deferred_minutes'] or metric['consolidation_count'] or metric['deferrals'] or metric['shortages'] or finished): continue
             s=stats[key(t)]; s['worked']+=int(metric['picks']>0); s['finished']+=finished
-            if metric['picks'] and t.assigned>0: progress_sum+=min(1.0,t.picked/t.assigned)
+            if metric['picks'] and t.assigned>0:
+                denominator=t.initial_assigned if t.partial_closed_at else t.assigned
+                progress_sum+=min(1.0,t.picked/denominator) if denominator else 0
             s['movements']+=metric['picks']; s['minutes']+=metric['minutes']; s['stock_wait']+=metric['deferred_minutes']
             s['shortages']+=metric['shortages']+metric['deferrals']; s['consolidation']+=metric['consolidation_minutes']; s['consolidations']+=metric['consolidation_count']
         sums={k:sum(s[k] for s in stats.values()) for k in ('worked','finished','movements','minutes','stock_wait','shortages','consolidation','consolidations')}

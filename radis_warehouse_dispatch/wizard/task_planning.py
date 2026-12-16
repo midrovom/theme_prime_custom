@@ -97,6 +97,7 @@ class AllocateTask(models.TransientModel):
     def _apply(self):
         self.ensure_one(); require(self.env,SUP); self.check_access('read')
         line=self.line_id; line.check_access('read'); o=line.order_id; o._guard(); o._lock()
+        o._assert_output_resolved()
         if o.state not in ('draft','active') or o.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Orden cerrada o salida ERP sin resolver.'))
         t=self.task_id

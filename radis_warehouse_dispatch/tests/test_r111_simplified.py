@@ -42,7 +42,7 @@ class SimpleDispatchTests(unittest.TestCase):
         s=src('wizard/planning.py','PickOperation','action_apply')
         self.assertIn("'defer', 'shortage'",s)
         x=ET.parse(ROOT/'static/src/xml/visual.xml').find('.//t[@t-name="radis_warehouse_dispatch.VisualPick"]')
-        self.assertEqual(set(b.get('t-on-click') for b in x.iter('button') if b.get('t-on-click')),{'openQueue','openOperation','nextTask','()=>this.select(l)'})
+        self.assertEqual(set(b.get('t-on-click') for b in x.iter('button') if b.get('t-on-click')),{'openQueue','openOperation','nextTask','finishPartial','()=>this.select(l)'})
     def test_only_active_pending_in_main_queue(self):
         s=src('models/task_planning.py','TaskPlanning','action_my_pending')
         self.assertIn("('remaining', '>', 0)",s)
@@ -51,11 +51,11 @@ class SimpleDispatchTests(unittest.TestCase):
         def rec(**kw):
             x=NS(**kw);x.sudo=lambda:x;x.write=Mock(side_effect=lambda vals:x.__dict__.update(vals));return x
         line=rec(id=1,line_key='A',product_id=11,unit='unidad',requires_serial=False,pending=200,picked=0,sku='A')
-        t=rec(id=2,order_line_id=NS(line_key='A'),product_id=11,unit='unidad',requires_serial=False,assigned=150,picked=150,consolidated=150,released=0,_event=Mock())
+        t=rec(id=2,order_line_id=NS(id=1,line_key='A'),product_id=11,unit='unidad',requires_serial=False,assigned=150,picked=150,consolidated=150,released=0,_event=Mock())
         d=rec(id=3,state='preparing',line_ids=[line],name='D',_lock=Mock(),_refresh=Mock(),_event=Mock(),action_form=Mock(return_value='form'))
         releases=Mock();releases.sudo.return_value=releases
         class Env(dict): uid=7
-        o=NS(name='O',state='active',current_dispatch_id=d,task_ids=[t],_guard=Mock(),_lock=Mock(),env=Env({'radis.pick.release':releases}))
+        o=NS(name='O',state='active',current_dispatch_id=d,task_ids=[t],_guard=Mock(),_lock=Mock(),_assert_output_resolved=Mock(),_ready_reserved=Mock(return_value=0),env=Env({'radis.pick.release':releases}))
         f=method('models/planning.py','PickOrder','action_release',defaultdict=defaultdict,fields=NS(Datetime=NS(now=lambda:'now')),amount=logic.quantity)
         for qty in ({'2':151},{'2':0},{'9':10},{'2':10,'9':1}):
             with self.assertRaises(UserError):f(o,[2],qty)

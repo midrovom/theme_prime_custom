@@ -158,6 +158,7 @@ class PendingConfig(models.Model):
         if len(cfg)!=1: raise UserError(_('Se requiere exactamente un GET activo getdocumentospendientes para la compañía.'))
         # API Administrator is the configuration registry; pass the ERP company
         # explicitly as the final URL segment, not as an Odoo context value.
+        snapshot_started=fields.Datetime.now()
         try:
             response=pending_http.fetch_pending(requests.get,cfg.url,cfg.end_point,registry,cfg.user_id,cfg.password)
         except requests.RequestException:
@@ -200,7 +201,7 @@ class PendingConfig(models.Model):
             keep.append(record.id)
         (existing-D.browse(keep)).unlink()
         report='\n'.join('%s — %s documento(s) — %s' % (code,count,_('Vinculada') if mapped else _('SIN BODEGA DE CONTROL')) for code,count,mapped in warehouse_counts)
-        self.write({'pending_last_sync':now,'pending_last_error':False,'pending_received_count':len(groups),'pending_saved_count':len(keep),'pending_unmapped_count':ignored,'pending_warehouse_report':report or _('ERP sin documentos pendientes.')})
+        self.write({'pending_last_sync':snapshot_started,'pending_last_error':False,'pending_received_count':len(groups),'pending_saved_count':len(keep),'pending_unmapped_count':ignored,'pending_warehouse_report':report or _('ERP sin documentos pendientes.')})
         if ignored: _logger.warning('RADIS: %s documentos de bodegas no homologadas, compañía %s',ignored,company.id)
         return True
 

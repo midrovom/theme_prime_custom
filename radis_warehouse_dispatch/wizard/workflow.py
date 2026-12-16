@@ -2,6 +2,7 @@ from odoo import fields, models, _
 from odoo.exceptions import UserError, AccessError
 from ..models.config import SUP, require
 from ..models.workflow import local_today
+from ..models.planning import company_lock
 from .operations import open_wizard
 
 
@@ -42,8 +43,10 @@ class TransportWorkflow(models.TransientModel):
             if not master.exists(): raise UserError(_('Seleccione transportista, chofer y vehículo.'))
             master.check_access('read')
             if master.company_id!=self.env.company: raise AccessError(_('Maestro logístico de otra empresa.'))
+        for d in docs: d._guard(supervisor=True)
+        company_lock(self.env,self.env.company)
         for d in docs:
-            d._guard(supervisor=True); d._lock()
+            d._lock()
             if d.company_id!=self.env.company or d.state!='ready': raise UserError(_('Solo despachos por confirmar.'))
         if len(docs.control_id.physical_root_id)!=1: raise UserError(_('Seleccione despachos de un mismo galpón físico.'))
         if not self.start_date or not self.end_date or self.start_date<local_today() or self.end_date<self.start_date:
@@ -71,10 +74,23 @@ class TransportWorkflow(models.TransientModel):
         if len(docs)==1: return docs.action_form()
         return {'type':'ir.actions.act_window','name':'Despachos programados','res_model':docs._name,'domain':[('id','in',docs.ids)],'view_mode':'kanban,list,form','views':[[False,'kanban'],[False,'list'],[False,'form']]}
 
+    def _check_subdispatch_queue(self,docs):
+        keys=set()
+        for d in docs:
+            key=(d.company_id.id,d.control_id.id,d.document_id)
+            if key in keys:
+                raise UserError(_('Confirme un subdespacho por documento y bodega a la vez. Puede incluir otros documentos en el lote.'))
+            keys.add(key)
+            if d.pick_order_id:
+                d.pick_order_id._assert_output_resolved()
+                if d.pick_order_id.dispatch_ids.filtered(lambda x:x.state=='preparing'):
+                    raise UserError(_('Resuelva la preparación abierta de este documento antes de confirmar.'))
+
     def action_queue(self):
         docs,code=self._check_local_transport()
         if self.start_date>local_today():
             raise UserError(_('La salida está programada para una fecha futura. Guarde el transporte y confirme el día de salida.'))
+        self._check_subdispatch_queue(docs)
         self._save_transport(docs,code)
         # Existing final gate, locality validation, frozen payload and ERP queue.
         # Any exception rolls back the local changes made in this transaction.

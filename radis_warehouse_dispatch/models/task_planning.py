@@ -20,6 +20,7 @@ class OrderLineTasks(models.Model):
         order=self.order_id
         if order.state not in ('draft','active'):
             raise UserError(_('La orden ya está cerrada.'))
+        order._assert_output_resolved()
         if order.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Resuelva primero la salida ERP.'))
         info=order._cached_detail()
@@ -118,7 +119,7 @@ class TaskPlanning(models.Model):
         tasks=self.search([('company_id','=',self.env.company.id),('user_id','=',self.env.uid),('order_state','=','active'),('remaining','>',0),('deferred','=',False)],order='priority desc, scheduled_start asc, id asc')
         for t in tasks:
             o=t.order_id.sudo()
-            if o.current_dispatch_id.state not in ('preparing','ready','confirmed'): continue
+            if o._output_blockers() or o.current_dispatch_id.state not in ('preparing','ready','confirmed'): continue
             if (t.sector_id.id,self.env.uid) in o._candidates(t.order_line_id.sudo()) and t.location_ids:
                 return t.action_visual_pick()
         return self.action_my_pending()
@@ -136,7 +137,8 @@ class OrderReleaseSelection(models.Model):
 
     def action_choose_release(self):
         self._guard()
-        if self.state!='active' or self.current_dispatch_id.state not in ('preparing','confirmed'):
+        self._assert_output_resolved()
+        if self.state!='active' or self.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Resuelva primero la salida actual.'))
         tasks=self.task_ids.filtered(lambda t:t.consolidated>t.released)
         if not tasks: raise UserError(_('No hay mercadería consolidada disponible.'))

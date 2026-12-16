@@ -253,6 +253,7 @@ class VisualTask(models.Model):
                 'can_manage': self.env.user.has_group(SUP),
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
+                'partial_closed': bool(self.partial_closed_at),
                 'locations': [{'id': n.id, 'code': n.code, 'name': n.name, 'path': n.full_code, 'note': n.note,
                                'x': n.grid_x, 'y': n.grid_y, 'w': n.grid_w, 'h': n.grid_h, 'match': n in matches} for n in locations]}
 

@@ -62,9 +62,12 @@ class Dispatch(models.Model):
     _sql_constraints = [('uid_unique','unique(uid)','ID integración duplicado.'),('key_unique','unique(access_key)','Clave de acceso repetida.')]
 
     def init(self):
-        self.env.cr.execute("""CREATE UNIQUE INDEX IF NOT EXISTS radis_dispatch_active_invoice_uq
+        self.env.cr.execute("""CREATE UNIQUE INDEX IF NOT EXISTS radis_dispatch_exclusive_invoice_uq
             ON radis_dispatch(company_id,control_id,document_id)
-            WHERE state IN ('preparing','ready','queued','validated','review','reserved','uncertain','rejected')""")
+            WHERE state IN ('preparing','ready','queued','validated','review','reserved','uncertain','rejected')
+              AND (state != 'ready' OR pick_order_id IS NULL)""")
+        # Replace the older, stricter index only after the new guard exists.
+        self.env.cr.execute('DROP INDEX IF EXISTS radis_dispatch_active_invoice_uq')
 
     @api.depends('line_ids.picked','line_ids.pending')
     def _totals(self):
@@ -73,11 +76,18 @@ class Dispatch(models.Model):
             r.total_pending = sum(r.line_ids.mapped('pending'))
 
     @api.model
-    def _start(self, control, doc):
+    def _start(self, control, doc, pick_order=None):
         control._dispatch_check()
         cfg = self.env['radis.dispatch.config']._pending_config(control.company_id)
         doc = validated(logic.text,doc,'documento_id',120)
         domain=[('company_id','=',control.company_id.id),('control_id','=',control.id),('document_id','=',doc),('state','in',ACTIVE)]
+        if pick_order:
+            pick_order.ensure_one(); pick_order._guard()
+            if (pick_order.company_id != control.company_id or pick_order.control_id != control
+                    or pick_order.document_id != doc or pick_order.state != 'active'):
+                raise UserError(_('Orden de preparación incompatible con esta salida.'))
+            # A ready sibling is already reserved; it is not a reusable shell.
+            domain.append(('state','!=','ready'))
         existing=self.sudo().search(domain,limit=1)
         if existing:
             if existing.owner_id != self.env.user and not self.env.user.has_group(SUP):
@@ -99,6 +109,8 @@ class Dispatch(models.Model):
             company_id=control.company_id.id,control_id=control.id,company_code=cfg.company_code,document_id=doc,invoice_number=info['numero_factura'],invoice_date=date,
             invoice_key=info['clave_factura'],customer_name=info['cliente']['nombre'],customer_id_number=info['cliente']['identificacion'],destination=info['cliente']['direccion'],city=info['cliente']['ciudad'],owner_id=self.env.uid,
             line_ids=[fields.Command.create(self._line_vals(l,control.company_id)) for l in info['productos'] if l['cantidad_pendiente']])
+        if pick_order:
+            vals['pick_order_id']=pick_order.id
         try:
             with self.env.cr.savepoint():
                 rec=self.sudo().create(vals)

@@ -66,7 +66,7 @@ class OrderWorkflow(models.Model):
     open_pick_count = fields.Integer('Tareas por preparar', compute='_flow_counts', store=True)
     next_step = fields.Char('Siguiente paso', compute='_flow_counts', store=True)
 
-    @api.depends('state','current_dispatch_id.state','task_ids.picked','task_ids.consolidated','task_ids.released','task_ids.remaining','task_ids.deferred')
+    @api.depends('state','current_dispatch_id.state','dispatch_ids.state','task_ids.picked','task_ids.consolidated','task_ids.released','task_ids.remaining','task_ids.deferred')
     def _flow_counts(self):
         for o in self:
             o.pending_consolidation_count=sum(t.picked>t.consolidated for t in o.task_ids)
@@ -75,13 +75,13 @@ class OrderWorkflow(models.Model):
             state=o.current_dispatch_id.state
             if o.state=='draft': step='Publicar tareas'
             elif o.state!='active': step='Consultar historial'
-            elif state=='ready': step='Asignar transporte / confirmar salida'
-            elif state not in ('preparing','confirmed'): step='Consultar resultado de la salida ERP'
+            elif o._output_blockers(): step='Consultar resultado ERP o restituir salida'
             elif o.pending_consolidation_count: step='Consolidar mercadería recogida'
-            elif o.available_release_count: step='Generar salida con lo consolidado'
+            elif o.available_release_count: step='Generar otra salida con lo consolidado'
+            elif o.dispatch_ids.filtered(lambda d:d.state=='ready'): step='Asignar transporte / confirmar salidas'
             elif o.open_pick_count: step='Continuar preparación'
             elif any(t.remaining>0 and t.deferred for t in o.task_ids): step='Reactivar saldo para próximo envío'
-            else: step='Cerrar orden'
+            else: step='Revisar saldo ERP / cerrar orden'
             o.next_step=step
 
     def write(self, vals):
@@ -129,6 +129,7 @@ class OrderWorkflow(models.Model):
         self._guard(); self._lock()
         if self.state!='active' or not self.staging:
             raise UserError(_('La orden debe estar activa y tener zona de consolidación.'))
+        self._assert_output_resolved()
         if self.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Resuelva primero la salida ERP.'))
         tasks=self.task_ids.filtered(lambda t:t.picked>t.consolidated)
@@ -145,13 +146,17 @@ class OrderWorkflow(models.Model):
     def action_continue(self):
         self._guard()
         d=self.current_dispatch_id
-        if self.state=='active' and d.state not in ('preparing','confirmed'):
-            return d.action_form()
+        blockers=self._output_blockers()
+        if self.state=='active' and blockers:
+            return blockers[0].action_form()
         if self.state=='active' and self.pending_consolidation_count:
             return window(self.task_ids.filtered(lambda t:t.picked>t.consolidated),'Mercadería pendiente de consolidar')
         if self.state=='active' and self.available_release_count and not self.pending_consolidation_count:
             # Navigation only; do not create a shipment implicitly.
             return {'type':'ir.actions.act_window','res_model':self._name,'res_id':self.id,'views':[[False,'form']],'view_mode':'form','target':'current'}
+        ready=self.dispatch_ids.filtered(lambda x:x.state=='ready')
+        if self.state=='active' and ready and not self.pending_consolidation_count and not self.available_release_count:
+            return ready.action_form() if len(ready)==1 else window(ready,'Subdespachos por confirmar')
         if self.state=='active' and self.open_pick_count and not self.pending_consolidation_count and not self.available_release_count:
             return window(self.task_ids.filtered(lambda t:t.remaining>0 and not t.deferred),'Tareas de esta orden')
         return {'type':'ir.actions.act_window','res_model':self._name,'res_id':self.id,'views':[[False,'form']],'view_mode':'form','target':'current'}

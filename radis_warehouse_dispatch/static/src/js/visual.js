@@ -115,7 +115,7 @@ class VisualPick extends Component {
     static template = 'radis_warehouse_dispatch.VisualPick';
     static props = ['*'];
     setup() {
-        this.orm=useService('orm');this.action=useService('action');this.notification=useService('notification');
+        this.orm=useService('orm');this.action=useService('action');this.notification=useService('notification');this.dialog=useService('dialog');
         this.state=useState({data:null,busy:false,selected:0,error:false});
         this.taskId=this.props.action?.params?.task_id;
         onWillStart(()=>this.reload());
@@ -148,6 +148,22 @@ class VisualPick extends Component {
         try {const a=await this.orm.call('radis.pick.task','action_pick_at',[[this.taskId],this.selected.id]);this.state.busy=false;await this.action.doAction(a,{onClose:()=>this.reload()});}
         catch(e){this.notification.add(e.data?.message||e.message||'No se pudo iniciar la preparación.',{type:'danger'});}
         finally{this.state.busy=false;}
+    }
+    finishPartial(){
+        if (!this.state.data?.can_pick || this.state.busy) return;
+        this.dialog.add(ConfirmationDialog, {title:'¿Finalizar recogida con faltante?',
+            body:`Quedan ${this.state.data.remaining} ${this.state.data.base_unit || this.state.data.unit}. Se guardará lo recogido y el saldo quedará pendiente para el jefe de bodega.`,
+            confirmLabel:'Finalizar recogida', cancelLabel:'Seguir recogiendo', confirm:()=>this.confirmPartial()});
+    }
+    async confirmPartial(){
+        if (this.state.busy) return;
+        this.state.busy=true;
+        try {
+            await this.orm.call('radis.pick.task','action_finish_partial',[[this.taskId]]);
+            this.notification.add('Recogida finalizada. El saldo queda pendiente para otro envío.',{type:'success'});
+        } catch(e){this.notification.add(e.data?.message||e.message||'No se pudo finalizar la recogida.',{type:'danger'});}
+        finally{this.state.busy=false;}
+        await this.reload();
     }
     async deferBalance(){
         if (!this.state.data?.can_pick || this.state.busy) return;

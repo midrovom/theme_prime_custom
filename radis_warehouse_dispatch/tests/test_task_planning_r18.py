@@ -63,7 +63,7 @@ class TaskPlanningR18(unittest.TestCase):
         self.assertIn('task_date',s);self.assertNotIn('planned_departure',s);self.assertIn('_event(',s)
     def test_selected_release_rejects_foreign_task(self):
         d=NS(state='preparing'); t=NS(id=2,consolidated=3,released=0)
-        o=NS(state='active',current_dispatch_id=d,task_ids=[t],_guard=Mock(),_lock=Mock())
+        o=NS(state='active',current_dispatch_id=d,task_ids=[t],_guard=Mock(),_lock=Mock(),_assert_output_resolved=Mock())
         f=method('models/planning.py','PickOrder','action_release',defaultdict=defaultdict)
         for ids in ([3],[],[True],'2'):
             with self.assertRaises(UserError):f(o,ids)
@@ -74,6 +74,6 @@ class TaskPlanningR18(unittest.TestCase):
     def test_selected_release_preserves_default_and_validates_server(self):
         s=src('models/planning.py','PickOrder','action_release')
         self.assertIn('if task_ids is not None:',s); self.assertIn('if t.id in task_ids',s)
-        self.assertIn('totals[l.id] > l.pending',s)
+        self.assertIn('round(totals[l.id] + reserved[t.order_line_id.id], 6) > l.pending',s)
 
 if __name__=='__main__':unittest.main()

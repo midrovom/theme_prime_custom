@@ -80,7 +80,7 @@
     .radis_pick_selected { font-size: .9rem; overflow-wrap: anywhere; }
     @media (min-width: 800px) {
         .radis_pick_layout { grid-template-columns: minmax(260px, 0.85fr) minmax(0,1.15fr); align-items: start; }
-        .radis_pick_footer { flex-direction: row; align-items: center; justify-content: space-between; }
+        .radis_pick_footer { flex-direction: row; flex-wrap: wrap; align-items: center; justify-content: space-between; }
         .radis_pick_footer .btn { width: auto; min-width: 210px; }
     }
     @media (max-width: 420px) {

@@ -49,7 +49,7 @@ class PickOrder(models.Model):
     document_id = fields.Char(required=True, index=True)
     document_number = fields.Char('Documento a trasladar', required=True)
     customer = fields.Char('Destinatario')
-    current_dispatch_id = fields.Many2one('radis.dispatch', ondelete='restrict', string='Salida actual')
+    current_dispatch_id = fields.Many2one('radis.dispatch', ondelete='restrict', string='Última salida / preparación')
     dispatch_ids = fields.One2many('radis.dispatch','pick_order_id',string='Salidas')
     line_ids = fields.One2many('radis.pick.order.line','order_id',string='Planificación')
     task_ids = fields.One2many('radis.pick.task','order_id',string='Tareas')
@@ -183,16 +183,32 @@ class PickOrder(models.Model):
     def _cached_detail(self):
         return self.current_dispatch_id._detail()
 
+    def _output_blockers(self):
+        """Any unresolved ERP transaction or cancelled output not yet restored."""
+        self.ensure_one()
+        order=self.sudo()
+        outputs=order.dispatch_ids
+        cancelled=outputs.filtered(lambda d:d.state=='cancelled')
+        unrestored=self.env['radis.pick.release'].sudo().search([
+            ('dispatch_id','in',cancelled.ids),('restored','=',False)]).dispatch_id if cancelled else cancelled
+        return outputs.filtered(lambda d:d.state in ('queued','validated','review','reserved','uncertain','rejected')) | unrestored
+
+    def _assert_output_resolved(self):
+        if self._output_blockers():
+            raise UserError(_('Resuelva primero las salidas con registro ERP en curso o pendientes de restitución.'))
+
+    def _ready_reserved(self,line):
+        self.ensure_one()
+        return round(sum(self.env['radis.pick.release'].sudo().search([
+            ('task_id.order_line_id','=',line.id),('dispatch_id.state','=','ready'),('restored','=',False)]).mapped('quantity')),6)
+
     def _check_cached(self,line,new_prepared=0):
         data=self._cached_detail(); by={x['linea_id']:x for x in data['productos']}; latest=by.get(line.line_key,{})
         if latest.get('sku')!=line.sku or latest.get('unidad')!=line.unit or latest.get('requiere_serie')!=line.requires_serial:
             raise UserError(_('La línea cambió en la última sincronización ERP.'))
-        # Released counts only include currently reserved or confirmed output. For a pending output, ERP
-        # may already have registered it; do not allow more picks until it is resolved.
-        d=self.current_dispatch_id
-        if d.state not in ('preparing','ready','confirmed'): raise UserError(_('Espere la resolución de la salida actual antes de registrar más preparación.'))
-        # Ready is still local, hence its release counts toward pending ERP.
-        ready_qty=sum(r.quantity for r in self.env['radis.pick.release'].sudo().search([('dispatch_id','=',d.id),('task_id.order_line_id','=',line.id),('restored','=',False)])) if d.state=='ready' else 0
+        # The last pointer is not the only reservation. Count every ready sibling.
+        self._assert_output_resolved()
+        ready_qty=self._ready_reserved(line)
         outstanding=round(sum(t.picked-t.released for t in line.task_ids)+new_prepared+ready_qty,6)
         if outstanding>latest.get('cantidad_pendiente',0): raise UserError(_('Saldo de la última sincronización insuficiente para la preparación acumulada de %s.')%line.sku)
 
@@ -200,7 +216,8 @@ class PickOrder(models.Model):
         self._guard(); self._lock()
         if self.state!='active': raise UserError(_('Orden no activa.'))
         previous=self.current_dispatch_id
-        if previous.state not in ('preparing','confirmed'): raise UserError(_('Existe una salida pendiente de resolución.'))
+        self._assert_output_resolved()
+        if previous.state not in ('preparing','ready','confirmed'): raise UserError(_('Existe una salida pendiente de resolución.'))
         allocations=[(t,round(t.consolidated-t.released,6)) for t in self.task_ids if round(t.consolidated-t.released,6)>0]
         if task_ids is not None:
             if not isinstance(task_ids,list) or any(type(i) is not int for i in task_ids) or not task_ids or not set(task_ids).issubset({t.id for t,q in allocations}):
@@ -217,19 +234,20 @@ class PickOrder(models.Model):
                 selected.append((t,n))
             allocations=selected
         if not allocations: raise UserError(_('No hay mercadería consolidada disponible.'))
-        if previous.state=='confirmed':
-            d=self.env['radis.dispatch']._start(self.control_id,self.document_id)
-            if d.pick_order_id or d.state!='preparing' or any(d.line_ids.mapped('picked')): raise UserError(_('Existe otra salida activa.'))
+        if previous.state in ('ready','confirmed'):
+            d=self.env['radis.dispatch']._start(self.control_id,self.document_id,pick_order=self)
+            if d.pick_order_id!=self or d.state!='preparing' or any(d.line_ids.mapped('picked')): raise UserError(_('Existe otra salida activa.'))
             if any(d[k]!=previous[k] for k in ('invoice_number','invoice_key','customer_id_number','customer_code','destination','destination_code')): raise UserError(_('El documento o destinatario cambió desde la salida anterior. Concilie antes de continuar.'))
             d.sudo().write({'pick_order_id':self.id}); self.sudo().write({'current_dispatch_id':d.id})
         else: d=previous
         d._lock(); info=d._refresh(validate=False)
         lines={l.line_key:l for l in d.line_ids}; totals=defaultdict(float)
+        reserved={t.order_line_id.id:self._ready_reserved(t.order_line_id) for t,q in allocations}
         for t,q in allocations:
             l=lines.get(t.order_line_id.line_key)
             if not l or l.product_id!=t.product_id or l.unit!=t.unit or l.requires_serial!=t.requires_serial: raise UserError(_('La línea de salida ya no coincide con la preparación.'))
             totals[l.id]=round(totals[l.id]+q,6)
-            if totals[l.id]>l.pending: raise UserError(_('El saldo ERP cambió; revise %s.')%l.sku)
+            if round(totals[l.id]+reserved[t.order_line_id.id],6)>l.pending: raise UserError(_('El saldo ERP no alcanza para todas las salidas reservadas de %s.')%l.sku)
             release=self.env['radis.pick.release'].sudo().create({'task_id':t.id,'dispatch_id':d.id,'quantity':q})
             if t.requires_serial:
                 serials=t.serial_ids.filtered(lambda s:s.consolidated and not s.release_id)
@@ -246,32 +264,54 @@ class PickOrder(models.Model):
         d._event('Salida consolidada localmente desde '+self.name+'; pendiente de validación ERP')
         return d.action_form()
 
-    def action_restore(self):
-        self._guard(); self._lock(); d=self.current_dispatch_id; d._lock()
+    def action_restore(self, dispatch_id=None):
+        self._guard(); self._lock()
+        d=self.current_dispatch_id if dispatch_id is None else self.dispatch_ids.filtered(lambda x:x.id==dispatch_id)
+        if len(d)!=1: raise UserError(_('Seleccione una salida de esta orden.'))
+        d._guard(supervisor=True); d._lock()
+        if self._output_blockers()-d:
+            raise UserError(_('Resuelva primero las otras salidas con registro ERP en curso o restitución pendiente.'))
         if self.state!='active' or d.state not in ('ready','cancelled'): raise UserError(_('Solo salida sin envío o cancelada definitivamente por el flujo ERP.'))
         if d.state=='ready':
             if d.reservation or d.access_key or d.batch_id: raise UserError(_('Salida con integración iniciada.'))
             d.sudo().write({'state':'cancelled'}); d.line_ids.serial_ids.sudo().write({'active_hold':False})
-        for r in self.env['radis.pick.release'].sudo().search([('dispatch_id','=',d.id),('restored','=',False)]):
+        releases=self.env['radis.pick.release'].sudo().search([('dispatch_id','=',d.id),('restored','=',False)])
+        if not releases: raise UserError(_('Esta salida no tiene cantidades pendientes de restitución.'))
+        for r in releases:
             t=r.task_id; serials=t.serial_ids.filtered(lambda s:s.release_id==r)
             for s in serials:
                 if self.env['radis.dispatch.serial'].sudo().search_count([('company_id','=',self.company_id.id),('serial','=',s.serial),('active_hold','=',True)]): raise UserError(_('Serie ahora reservada en otra salida: %s')%s.serial)
                 if self.env['radis.pick.serial'].sudo().search_count([('company_id','=',self.company_id.id),('serial','=',s.serial),('active_hold','=',True)]): raise UserError(_('Serie ahora reservada en otra tarea: %s')%s.serial)
             serials.sudo().write({'release_id':False,'active_hold':True})
             t.sudo().write({'released':round(t.released-r.quantity,6)}); r.write({'restored':True}); t._event('restored',r.quantity,reason=d.name)
-        # The cancelled output is historical. Start a fresh shell from ERP before allowing picks/releases.
-        fresh=self.env['radis.dispatch']._start(self.control_id,self.document_id)
-        if fresh.pick_order_id or fresh.state!='preparing' or any(fresh.line_ids.mapped('picked')): raise UserError(_('Existe otra preparación activa.'))
-        fresh.sudo().write({'pick_order_id':self.id}); self.sudo().write({'current_dispatch_id':fresh.id})
+        # Keep siblings intact. Only replace the pointer if it refers to the restored output.
+        if self.current_dispatch_id==d:
+            other=(self.dispatch_ids-d).filtered(lambda x:x.state in ('preparing','ready','confirmed')).sorted('id')
+            if other:
+                self.sudo().write({'current_dispatch_id':other[-1].id})
+            else:
+                fresh=self.env['radis.dispatch']._start(self.control_id,self.document_id,pick_order=self)
+                if fresh.pick_order_id!=self or fresh.state!='preparing' or any(fresh.line_ids.mapped('picked')): raise UserError(_('Existe otra preparación activa.'))
+                self.sudo().write({'current_dispatch_id':fresh.id})
         return True
 
     def action_close(self):
         self._guard(); self._lock()
-        if self.state!='active' or self.current_dispatch_id.state!='confirmed' or any(round(t.assigned-t.released,6)>0 for t in self.task_ids): raise UserError(_('Hay cantidades planificadas sin despacho confirmado.'))
+        self._assert_output_resolved()
+        if self.state!='active' or not self.dispatch_ids.filtered(lambda d:d.state=='confirmed') or any(d.state in ('preparing','ready') for d in self.dispatch_ids) or any(round(t.assigned-t.released,6)>0 for t in self.task_ids): raise UserError(_('Hay cantidades planificadas sin despacho confirmado.'))
+        # Require a fresh complete GET after the last confirmed output; do not close a document with unplanned balance.
+        cfg=self.env['radis.dispatch.config']._pending_config(self.company_id)
+        self.current_dispatch_id._check_snapshot_after_exit(cfg,self.control_id,self.document_id)
+        pending=self.env['radis.dispatch.pending.document'].sudo().search_count([
+            ('company_id','=',self.company_id.id),('company_code','=',cfg.company_code),('control_id','=',self.control_id.id),('document_type','=','FA'),('document_id','=',self.document_id)])
+        if pending: raise UserError(_('El documento conserva saldo en el ERP. Agregue o reactive tareas; no se puede dar por completado.'))
         self.sudo().write({'state':'closed'}); return True
 
     def action_close_pending(self):
         self._guard(); self._lock(); d=self.current_dispatch_id; d._lock()
+        self._assert_output_resolved()
+        if self.dispatch_ids.filtered(lambda x:x.state=='ready'):
+            raise UserError(_('Confirme o restituya todas las salidas locales antes de cerrar el plan.'))
         if self.state!='active' or d.state not in ('preparing','confirmed') or not (self.close_reason or '').strip(): raise UserError(_('Indique motivo y resuelva primero la salida actual.'))
         if any(round(t.picked-t.released,6)>0 for t in self.task_ids): raise UserError(_('Existe mercadería preparada sin salida. Debe consolidarla o devolverla al sector antes de cerrar.'))
         for t in self.task_ids.filtered(lambda t:t.remaining>0):
@@ -301,6 +341,37 @@ class PickOrderLine(models.Model):
     pending=fields.Float(related='source_line_id.pending',digits=(18,6))
     planned=fields.Float('A preparar',digits=(18,6),required=True)
     task_ids=fields.One2many('radis.pick.task','order_line_id')
+    confirmed_output_qty=fields.Float('Confirmado en ERP (este plan)',compute='_subdispatch_balance',digits=(18,6))
+    reserved_output_qty=fields.Float('En salidas sin confirmar',compute='_subdispatch_balance',digits=(18,6))
+    plan_balance_qty=fields.Float('Saldo plan por confirmar',compute='_subdispatch_balance',digits=(18,6))
+    pending_collection_qty=fields.Float('Por recoger',compute='_subdispatch_balance',digits=(18,6))
+    deferred_collection_qty=fields.Float('Pendiente por faltante',compute='_subdispatch_balance',digits=(18,6))
+    erp_pending_text=fields.Char('Saldo documento ERP (última carga)',compute='_subdispatch_balance')
+
+    @api.depends('planned','task_ids.assigned','task_ids.picked','task_ids.remaining','task_ids.released','task_ids.deferred','order_id.dispatch_ids.state')
+    def _subdispatch_balance(self):
+        releases=self.env['radis.pick.release'].sudo().search([('task_id.order_line_id','in',self.ids),('restored','=',False)])
+        by_line=defaultdict(list)
+        for r in releases: by_line[r.task_id.order_line_id.id].append(r)
+        snapshots={}
+        for line in self:
+            rs=by_line[line.id]
+            line.confirmed_output_qty=round(sum(r.quantity for r in rs if r.dispatch_id.state=='confirmed'),6)
+            line.reserved_output_qty=round(sum(r.quantity for r in rs if r.dispatch_id.state!='confirmed'),6)
+            line.plan_balance_qty=round(max(0,line.planned-line.confirmed_output_qty),6)
+            line.pending_collection_qty=round(sum(t.remaining for t in line.task_ids),6)
+            line.deferred_collection_qty=round(sum(t.remaining for t in line.task_ids if t.deferred),6)
+            order=line.order_id
+            if order.id not in snapshots:
+                cfg=self.env['radis.dispatch.config'].sudo().search([('company_id','=',order.company_id.id),('active','=',True)],limit=1)
+                doc=self.env['radis.dispatch.pending.document'].sudo().search([('company_id','=',order.company_id.id),('control_id','=',order.control_id.id),('company_code','=',(order.company_id.company_registry or '').strip()),('document_type','=','FA'),('document_id','=',order.document_id)],limit=1)
+                rows={r.get('linea_id'):r for r in doc.line_ids.mapped('source_data') if isinstance(r,dict)}
+                stale=not cfg.pending_last_sync or any(d.confirmed_at and d.confirmed_at>=cfg.pending_last_sync for d in order.dispatch_ids if d.state=='confirmed')
+                snapshots[order.id]=(rows,stale)
+            rows,stale=snapshots[order.id]
+            row=rows.get(line.line_key)
+            value=str(row['cantidad_pendiente']) if row and row.get('sku')==line.sku else _('No figura con saldo en la carga')
+            line.erp_pending_text=('%s — %s'%(value,_('requiere sincronizar'))) if stale else value
 
     def write(self,vals):
         if not self.env.su:
@@ -354,7 +425,7 @@ class PickTask(models.Model):
     user_id=fields.Many2one('res.users',string='Responsable',ondelete='restrict',index=True)
     excluded_sector_ids=fields.Many2many('radis.warehouse.node','radis_pick_task_excluded_rel','task_id','sector_id')
     initial_assigned=fields.Float('Asignado originalmente',digits=(18,6),required=True)
-    transferred_out=fields.Float('Transferido a otros sectores',compute='_status',store=True,digits=(18,6))
+    transferred_out=fields.Float('Saldo transferido / aplazado',compute='_status',store=True,digits=(18,6))
     assigned=fields.Float('Asignado',digits=(18,6),required=True)
     picked=fields.Float('Preparado',digits=(18,6),default=0)
     consolidated=fields.Float('Consolidado',digits=(18,6),default=0)
@@ -362,7 +433,9 @@ class PickTask(models.Model):
     remaining=fields.Float('Por preparar',compute='_status',store=True,digits=(18,6))
     deferred=fields.Boolean('Saldo para próximo envío',default=False,readonly=True)
     deferred_reason=fields.Text('Motivo del faltante',readonly=True)
-    state=fields.Selection([('deferred','Para próximo envío'),('unassigned','Sin asignar'),('pending','Pendiente'),('progress','En preparación'),('partial','Parcial'),('prepared','Preparada'),('consolidated','Consolidada'),('released','En salida'),('transferred','Transferida')],compute='_status',store=True,index=True)
+    partial_closed_at=fields.Datetime('Recogida finalizada con faltante',readonly=True,copy=False)
+    continuation_task_id=fields.Many2one('radis.pick.task',string='Tarea del saldo faltante',readonly=True,copy=False,ondelete='restrict')
+    state=fields.Selection([('deferred','Para próximo envío'),('unassigned','Sin asignar'),('pending','Pendiente'),('progress','En preparación'),('partial','Parcial'),('prepared','Preparada'),('consolidated','Consolidada'),('released','En salida'),('transferred','Transferida'),('no_pick','Finalizada sin recogida')],compute='_status',store=True,index=True)
     assigned_at=fields.Datetime('Asignado el',required=True)
     started_at=fields.Datetime('Inicio')
     completed_at=fields.Datetime('Fin preparación')
@@ -380,13 +453,13 @@ class PickTask(models.Model):
     def _check_quantities(self):
         for t in self: validated(pl.check_quantities,t.assigned,t.picked,t.consolidated,t.released)
 
-    @api.depends('initial_assigned','assigned','picked','consolidated','released','user_id','started_at','deferred')
+    @api.depends('initial_assigned','assigned','picked','consolidated','released','user_id','started_at','deferred','partial_closed_at')
     def _status(self):
         for t in self:
             t.remaining=round(t.assigned-t.picked,6)
             t.transferred_out=round(t.initial_assigned-t.assigned,6)
             t.finished_count=int(t.assigned>0 and t.remaining==0)
-            t.state=('transferred' if not t.assigned else 'deferred' if t.deferred and t.remaining>0 else 'unassigned' if not t.user_id else 'released' if t.released==t.assigned else 'consolidated' if t.consolidated==t.assigned else 'prepared' if t.picked==t.assigned else 'partial' if t.picked else 'progress' if t.started_at else 'pending')
+            t.state=(('no_pick' if t.partial_closed_at else 'transferred') if not t.assigned else 'deferred' if t.deferred and t.remaining>0 else 'unassigned' if not t.user_id else 'released' if t.released==t.assigned else 'consolidated' if t.consolidated==t.assigned else 'prepared' if t.picked==t.assigned else 'partial' if t.picked else 'progress' if t.started_at else 'pending')
 
     @api.depends('assigned_at','started_at','completed_at','consolidated_at')
     def _times(self):
@@ -418,6 +491,28 @@ class PickTask(models.Model):
     def _check_not_deferred(self):
         if self.deferred: raise UserError(_('Saldo reservado para próximo envío. El supervisor debe reactivarlo.'))
 
+    def action_finish_partial(self):
+        """Operator closes only their collection; missing units stay assigned in a deferred continuation."""
+        self._guard()
+        self._check_not_deferred()
+        n=amount(self.remaining,self.unit,self.requires_serial)
+        if n<=0:
+            raise UserError(_('La recogida ya está terminada.'))
+        o=self.order_id.sudo(); line=self.order_line_id.sudo()
+        retained=amount(self.picked,self.unit,self.requires_serial)
+        now=fields.Datetime.now()
+        reason=_('Recogida finalizada por el preparador con saldo faltante; pendiente de decisión del jefe de bodega.')
+        # All quantities and scanned serials already collected remain on the original task.
+        self.sudo().write({'assigned':retained,'completed_at':now,'partial_closed_at':now,
+                           'consolidated_at':now if retained and self.consolidated==retained else self.consolidated_at})
+        continuation=o._make_task(line,n,(self.sector_id.id,self.user_id.id),self.excluded_sector_ids.ids,
+            schedule={'task_date':self.task_date,'task_priority':self.task_priority})
+        continuation.sudo().write({'deferred':True,'deferred_reason':reason})
+        self.sudo().write({'continuation_task_id':continuation.id})
+        self._event('shortage',n,reason='%s → TAR-%s'%(reason,continuation.id))
+        continuation._event('deferred',n,reason=reason)
+        return True
+
     def action_defer(self):
         self._guard(supervisor=True)
         self._check_not_deferred()
@@ -427,7 +522,8 @@ class PickTask(models.Model):
     def action_resume(self):
         self._guard(supervisor=True)
         if not self.deferred or self.remaining<=0: raise UserError(_('No hay saldo aplazado.'))
-        if self.order_id.current_dispatch_id.state not in ('preparing','confirmed'):
+        self.order_id._assert_output_resolved()
+        if self.order_id.current_dispatch_id.state not in ('preparing','ready','confirmed'):
             raise UserError(_('Resuelva primero la salida actual.'))
         self.sudo().write({'deferred':False})
         self._event('resumed',self.remaining,reason=self.deferred_reason)
@@ -518,9 +614,15 @@ class DispatchPlanning(models.Model):
         for d in self: d.zone_planned=bool(d.sudo().pick_order_id)
 
     @api.model
-    def _start(self,control,doc):
-        require(self.env,SUP)
-        return super()._start(control,doc)
+    def _start(self,control,doc,pick_order=None):
+        require(self.env,SUP); control._dispatch_check()
+        company_lock(self.env,control.company_id)
+        return super()._start(control,doc,pick_order=pick_order)
+
+    def action_restore_subdispatch(self):
+        self.ensure_one(); self._guard(supervisor=True)
+        if not self.pick_order_id: raise UserError(_('Salida sin orden de preparación.'))
+        return self.pick_order_id.action_restore(self.id)
 
     def _no_direct_picking(self):
         if any(d.sudo().pick_order_id for d in self): raise UserError(_('Gestione la preparación y consolidación desde la orden por sectores.'))

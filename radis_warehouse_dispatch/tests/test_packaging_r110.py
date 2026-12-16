@@ -82,7 +82,7 @@ class Packaging(unittest.TestCase):
         with self.assertRaisesRegex(UserError,'Cantidad superior'):f(w)
         task.write.assert_not_called()
     def test_plan_combination_uses_existing_guarded_line_write(self):
-        order=NS(state='draft',current_dispatch_id=NS(state='preparing'),_guard=Mock(),_lock=Mock())
+        order=NS(state='draft',current_dispatch_id=NS(state='preparing'),_guard=Mock(),_lock=Mock(),_assert_output_resolved=Mock())
         line=NS(order_id=order,unit='m2',requires_serial=False,_packaging_factors=lambda:(57.6,1.44,.36),check_access=Mock(),write=Mock())
         w=NS(ensure_one=Mock(),check_access=Mock(),env=None,line_id=line,task_id=False,mode='plan',quantity_mode='packages',pack_pallets=3,pack_boxes=4,pack_plates=2,pack_extra=0,pack_pallet_factor=57.6,pack_box_factor=1.44,pack_plate_factor=.36)
         f=method('wizard/task_planning.py','AllocateTask','_apply',SUP='supervisor',require=lambda *a:None,packaging=NS(calculate=calculate),amount=lambda n,*a:n)
