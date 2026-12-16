@@ -36,7 +36,7 @@ class OrderLineTasks(models.Model):
         from ..wizard.operations import open_wizard
         limit=self._allocation_limit()
         if limit<=0: raise UserError(_('No hay saldo libre para otra tarea. Para redistribuir use Dividir / programar en la tarea existente.'))
-        w=self.env['radis.pick.allocate.wizard'].create({'line_id':self.id,'mode':'add','quantity':limit,
+        w=self.env['radis.pick.allocate.wizard'].create({'line_id':self.id,'mode':'add',
             'task_date':max(local_today(),self.order_id.scheduled_start or fields.Datetime.context_timestamp(self.with_context(tz='America/Guayaquil'),self.order_id.planned_date).date()),'task_priority':self.order_id.priority or '0'})
         return open_wizard(w)
 

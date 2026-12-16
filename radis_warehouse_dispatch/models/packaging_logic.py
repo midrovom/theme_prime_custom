@@ -142,3 +142,13 @@ def compact_quantity(quantity, factors, unit='unidad'):
 def loose_needed(quantity, factors, extra=0):
     # Without a plate conversion the loose input is essential for partial boxes.
     return not factor(factors[2]) or bool(decompose(quantity, factors)[3]) or bool(extra)
+
+
+PACKAGE_FIELDS=('pack_pallets','pack_boxes','pack_plates','pack_extra')
+FACTOR_FIELDS=('pack_pallet_factor','pack_box_factor','pack_plate_factor')
+
+
+def initial_packaging(quantity, factors):
+    """Initialize all four fields together, including zero and loose quantity."""
+    counts=decompose(quantity,factors)
+    return dict(zip(PACKAGE_FIELDS,map(float,counts)))

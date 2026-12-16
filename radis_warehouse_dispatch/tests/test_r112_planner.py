@@ -54,7 +54,7 @@ class PlannerTests(unittest.TestCase):
         for path,rid,names in [('views/pending.xml','view_pending_document_form',('pending_packaging',)),('views/planning.xml','view_pick_order_form',('pending_packaging','planned_packaging')),('views/task_planning.xml','view_pick_release_select',('packaging_available','packaging_out')),('views/dispatch.xml','view_dispatch_form',('outgoing_packaging',))]:
             r=ET.parse(ROOT/path).find(f'.//record[@id="{rid}"]')
             for name in names: self.assertIsNotNone(r.find(f'.//field[@name="{name}"]'))
-        self.assertIn('decompose(',src('wizard/task_planning.py','AllocateTask','create'))
+        self.assertIn('packaging.initialize(',src('wizard/task_planning.py','AllocateTask','create'))
     def test_simple_menu_and_advanced_buttons_retained(self):
         m=ET.parse(ROOT/'views/menu.xml'); p=ET.parse(ROOT/'views/planning.xml');
         for name in ('menu_agendas','menu_analysis','menu_more'):

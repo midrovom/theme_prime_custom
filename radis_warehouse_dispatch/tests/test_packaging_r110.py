@@ -14,7 +14,7 @@ logic=importlib.util.module_from_spec(spec);spec.loader.exec_module(logic)
 import ast
 source=ast.parse((ROOT/'wizard/packaging.py').read_text())
 funcs=[n for n in source.body if isinstance(n,ast.FunctionDef)]
-ns={'UserError':UserError,'_':lambda s:s,'conversion':logic.conversion}
+ns={'UserError':UserError,'_':lambda s:s, **{n:getattr(logic,n) for n in ('conversion','initial_packaging','PACKAGE_FIELDS','FACTOR_FIELDS','number')}}
 exec(compile(ast.Module(body=funcs,type_ignores=[]),'packaging.py','exec'),ns)
 calculate=ns['calculate']
 

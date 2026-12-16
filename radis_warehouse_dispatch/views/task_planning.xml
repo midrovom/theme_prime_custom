@@ -2,7 +2,7 @@
  <record id="view_pick_allocate_wizard" model="ir.ui.view">
   <field name="name">radis.pick.allocate.wizard.form</field><field name="model">radis.pick.allocate.wizard</field>
   <field name="arch" type="xml"><form string="Cantidad a preparar" class="radis_dispatch_mobile_form radis_min_qty">
- <field name="quantity_mode" invisible="1"/><field name="requires_serial" invisible="1"/><field name="unit" invisible="1"/><field name="pack_pallet_factor" invisible="1"/><field name="pack_box_factor" invisible="1"/><field name="pack_plate_factor" invisible="1"/><field name="pack_total" invisible="1"/><field name="show_loose" invisible="1"/><field name="line_id" invisible="1"/><field name="task_id" invisible="1"/><field name="allowed_sector_ids" invisible="1"/><field name="allowed_user_ids" invisible="1"/>
+ <field name="limit" invisible="1"/><field name="quantity_mode" invisible="1"/><field name="requires_serial" invisible="1"/><field name="unit" invisible="1"/><field name="pack_pallet_factor" invisible="1"/><field name="pack_box_factor" invisible="1"/><field name="pack_plate_factor" invisible="1"/><field name="pack_total" invisible="1"/><field name="show_loose" invisible="1"/><field name="line_id" invisible="1"/><field name="task_id" invisible="1"/><field name="allowed_sector_ids" invisible="1"/><field name="allowed_user_ids" invisible="1"/>
  <div class="radis_min_product"><field name="product_id" readonly="1" nolabel="1" options="{'no_open':True}"/></div>
  <div class="radis_min_summary">
  <div class="radis_min_metric" invisible="mode == 'plan'"><span>Total a preparar</span><field name="total_summary" nolabel="1" readonly="1"/></div>
@@ -12,18 +12,42 @@
  <group invisible="not task_id and quantity_mode == 'packages'"><field name="mode" invisible="not task_id" string="Acción"/>
  <field name="quantity" invisible="mode == 'schedule' or quantity_mode == 'packages'" string="Cantidad" class="radis_pick_input" options="{'format': False}"/></group>
  <div class="radis_min_inputs" invisible="mode == 'schedule' or requires_serial or quantity_mode != 'packages'">
- <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit != 'm2'"><label for="view_pick_allocate_wizard_0" string="m² sueltos"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_allocate_wizard_0"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit == 'm2'"><label for="view_pick_allocate_wizard_1" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_allocate_wizard_1"/></div>
+ <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="not show_loose"><label for="pack_extra" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001, 'format': False}"/></div>
  </div>
  <div class="radis_min_result" invisible="mode == 'schedule'">
- <div class="radis_min_metric" invisible="pack_error"><span>A preparar</span><field name="pack_entry_text" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="pack_error"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not pack_entry_text"><span>A preparar</span><field name="pack_entry_text" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="not pack_after_text"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1"/></div>
  <field name="pack_error" nolabel="1" class="text-danger" invisible="not pack_error"/>
  </div>
- <group col="4" invisible="mode == 'plan'"><field name="task_date" string="Fecha" invisible="mode == 'unallocate'" required="mode != 'unallocate'"/><field name="task_priority" invisible="mode == 'unallocate'"/><field name="sector_id" domain="[('id','in',allowed_sector_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')" placeholder="Automático"/><field name="user_id" domain="[('id','in',allowed_user_ids)]" options="{'no_create':True,'no_open':True}" invisible="mode not in ('add','split')" placeholder="Automático"/><field name="reason" invisible="mode not in ('split','unallocate')" required="mode == 'unallocate'"/></group>
- <footer><button name="action_apply" type="object" string="Guardar" class="oe_highlight"/><button name="action_add_another" type="object" string="Guardar y agregar otra" invisible="mode != 'add' or task_id"/><button string="Cancelar" special="cancel"/></footer>
+ <div class="radis_assign_panel" invisible="mode == 'plan'">
+    <div class="radis_assign_grid">
+     <div class="radis_min_input" invisible="mode not in ('add','split')">
+      <label for="sector_id" string="Sector"/>
+      <field name="sector_id" nolabel="1" required="mode in ('add','split')" domain="[('id','in',allowed_sector_ids)]" options="{'no_create':True,'no_open':True}" placeholder="Elegir sector"/>
+     </div>
+     <div class="radis_min_input" invisible="mode not in ('add','split')">
+      <label for="user_id" string="Responsable"/>
+      <field name="user_id" nolabel="1" required="mode in ('add','split')" domain="[('id','in',allowed_user_ids)]" options="{'no_create':True,'no_open':True}" placeholder="Elegir responsable"/>
+     </div>
+     <div class="radis_assignment_warning" invisible="not assignment_warning">
+      <field name="assignment_warning" nolabel="1" readonly="1"/>
+     </div>
+     <div class="radis_min_input" invisible="mode == 'unallocate'">
+      <label for="task_date" string="Fecha"/>
+      <field name="task_date" nolabel="1" required="mode != 'unallocate'"/>
+     </div>
+     <div class="radis_min_input" invisible="mode == 'unallocate'">
+      <label for="task_priority" string="Prioridad"/>
+      <field name="task_priority" nolabel="1"/>
+     </div>
+     <div class="radis_min_input radis_assign_reason" invisible="mode not in ('split','unallocate')">
+      <label for="reason" string="Motivo"/>
+      <field name="reason" nolabel="1" required="mode == 'unallocate'"/>
+     </div>
+    </div>
+   </div><footer><button name="action_apply" type="object" string="Guardar" class="oe_highlight"/><button name="action_add_another" type="object" string="Guardar y agregar otra" invisible="mode != 'add' or task_id or pack_total &gt;= limit or pack_error"/><button string="Cancelar" special="cancel"/></footer>
  </form></field>
  </record>
  <record id="view_pick_task_schedule_wizard" model="ir.ui.view"><field name="name">radis.pick.task.schedule.form</field><field name="model">radis.pick.task.schedule</field><field name="arch" type="xml"><form string="Programar tareas seleccionadas"><group><field name="task_ids" widget="many2many_tags"/><field name="task_date"/><field name="task_priority"/></group><p>Las fechas de salida permanecen intactas. No se modifican cantidades ni responsables.</p><footer><button name="action_apply" type="object" string="Guardar" class="oe_highlight"/><button special="cancel" string="Cancelar"/></footer></form></field></record>
@@ -49,14 +73,13 @@
  <div class="radis_min_summary"><div class="radis_min_metric"><span>Disponible</span><field name="total_summary" nolabel="1" readonly="1"/></div></div>
  <group><field name="include" string="Incluir en salida"/><field name="quantity" invisible="not requires_serial" readonly="not include or requires_serial" string="Enviar ahora"/></group>
  <div class="radis_min_inputs" invisible="not include or requires_serial">
- <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit != 'm2'"><label for="view_pick_release_select_0" string="m² sueltos"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_release_select_0"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit == 'm2'"><label for="view_pick_release_select_1" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_release_select_1"/></div>
+ <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="not show_loose"><label for="pack_extra" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001, 'format': False}"/></div>
  </div>
  <div class="radis_min_result">
- <div class="radis_min_metric" invisible="pack_error"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="pack_error"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not packaging_out"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="not after_summary"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1"/></div>
  <field name="pack_error" invisible="not pack_error" nolabel="1" class="text-danger"/></div>
  </form></field>
  <footer><button name="action_apply" type="object" string="Generar salida" class="oe_highlight"/><button special="cancel" string="Cancelar"/></footer>

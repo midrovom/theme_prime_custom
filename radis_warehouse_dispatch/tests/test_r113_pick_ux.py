@@ -7,7 +7,7 @@ from unittest.mock import Mock
 import unittest
 from xml.etree import ElementTree as ET
 from test_local_preparation import node, method, src
-from test_packaging_r110 import logic, calculate
+from test_packaging_r110 import logic, calculate, ns
 
 ROOT=Path(__file__).resolve().parents[1]
 
@@ -27,13 +27,13 @@ class PickUX(unittest.TestCase):
         class Base:
             def create(self, vals): return vals
         c=ast.ClassDef(name='FakeOperation',bases=[ast.Name(id='Base',ctx=ast.Load())],keywords=[],body=[n],decorator_list=[])
-        globs={'Base':Base,'decompose':logic.decompose,'packaging':NS(factor_values=lambda l:{'pack_pallet_factor':112,'pack_box_factor':2,'pack_plate_factor':0})}
+        globs={'Base':Base,'packaging':NS(initialize=ns['initialize'])}
         exec(compile(ast.fix_missing_locations(ast.Module(body=[c],type_ignores=[])),'fake','exec'),globs)
         w=globs['FakeOperation']();task.exists=lambda:task;task.sudo=lambda:task
         w.env={'radis.pick.task':NS(browse=lambda ids:task)}
         return w.create([values])[0]
     def task(self, remaining=50, serial=False):
-        return NS(remaining=remaining,picked=20,consolidated=5,requires_serial=serial,check_access=Mock(),control_id=NS(_dispatch_check=Mock()),order_line_id=NS())
+        return NS(remaining=remaining,picked=20,consolidated=5,requires_serial=serial,check_access=Mock(),control_id=NS(_dispatch_check=Mock()),order_line_id=NS(requires_serial=serial,_packaging_factors=lambda:(112,2,0)))
     def test_pick_prefill_remaining_only(self):
         task=self.task(50)
         vals=self.create_wizard(task,{'task_id':1,'mode':'pick'})
@@ -48,7 +48,7 @@ class PickUX(unittest.TestCase):
             vals=self.create_wizard(self.task(),{'task_id':1,'mode':mode})
             self.assertEqual(vals['pack_boxes'],7)
             self.assertEqual(vals['pack_extra'],1)
-        self.assertNotIn('pack_boxes', self.create_wizard(self.task(),{'task_id':1,'mode':'correct'}))
+        self.assertEqual(self.create_wizard(self.task(),{'task_id':1,'mode':'correct'})['pack_boxes'],0)
     def test_preview_remaining_live_and_no_overage(self):
         def preview(w,l):
             w.pack_error=False;w.pack_total=calculate(w,l)

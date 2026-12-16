@@ -34,15 +34,14 @@
  <field name="reason" invisible="mode not in ('shortage','transfer','correct','defer')"/><field name="retry_sectors" invisible="mode != 'transfer'" groups="radis_warehouse_dispatch.group_supervisor"/>
  </group>
  <div class="radis_min_inputs" invisible="mode in ('shortage','defer') or requires_serial or quantity_mode != 'packages'">
- <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1}" digits="[18, 0]"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit != 'm2'"><label for="view_pick_operation_0" string="m² sueltos"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_operation_0"/></div>
- <div class="radis_min_input" invisible="not show_loose or unit == 'm2'"><label for="view_pick_operation_1" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001}" id="view_pick_operation_1"/></div>
+ <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_box_factor &lt;= 0"><label for="pack_boxes" string="Cajas"/><field name="pack_boxes" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="pack_plate_factor &lt;= 0"><label for="pack_plates" string="Placas"/><field name="pack_plates" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
+ <div class="radis_min_input" invisible="not show_loose"><label for="pack_extra" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001, 'format': False}"/></div>
  </div>
  <div class="radis_min_result" invisible="mode in ('shortage','defer') or (requires_serial and mode != 'transfer')">
- <div class="radis_min_metric" invisible="pack_error"><span>A registrar</span><field name="pack_entry_text" nolabel="1" readonly="1"/></div>
- <div class="radis_min_metric" invisible="pack_error"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not pack_entry_text"><span>A registrar</span><field name="pack_entry_text" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not pack_after_text"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1"/></div>
  <field name="pack_error" nolabel="1" class="text-danger" invisible="not pack_error"/>
  </div>
  <div class="alert alert-info" invisible="mode != 'shortage'">El saldo quedará para otro responsable.</div>

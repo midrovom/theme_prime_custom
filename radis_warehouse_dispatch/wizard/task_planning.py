@@ -6,7 +6,7 @@ from ..models.workflow import local_today, window
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
-from ..models.packaging_logic import decompose, compact_quantity, compact_breakdown, loose_needed
+from ..models.packaging_logic import compact_quantity, compact_breakdown, loose_needed
 
 PRIORITIES=[('0','Normal'),('1','Alta'),('2','Urgente')]
 
@@ -44,29 +44,64 @@ class AllocateTask(models.TransientModel):
             w.show_loose=loose_needed(cap,f,w.pack_extra)
             if w.mode=='schedule' or w.pack_error:
                 continue
+            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
             if w.pack_total>cap:
                 w.pack_error=_('La cantidad supera el saldo disponible.')
             elif w.pack_total<0 or (w.mode!='plan' and not w.pack_total):
                 w.pack_error=_('Ingrese una cantidad mayor a cero.')
+                if not w.pack_total:
+                    w.pack_after_text=compact_quantity(cap,f,w.unit)
             elif w.mode=='plan' and w.pack_total<w.allocated:
                 w.pack_error=_('No puede reducir el total por debajo de las tareas asignadas.')
             else:
-                w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
                 w.pack_after_text=compact_quantity(round(cap-w.pack_total,6),f,w.unit)
+
+    @api.onchange('pack_pallets','pack_boxes','pack_plates','pack_extra','quantity')
+    def _refresh_quantity_preview(self):
+        self._pack_preview()
 
     @api.model_create_multi
     def create(self,vals_list):
-        for vals in vals_list:
+        prepared=[]
+        for incoming in vals_list:
+            vals=dict(incoming)
             rec=self.env['radis.pick.order.line'].browse(vals.get('line_id') or []).exists()
             if rec:
                 rec.check_access('read'); rec.order_id._guard()
-                vals.update(packaging.factor_values(rec))
-                if not rec.requires_serial:
-                    vals.setdefault('quantity_mode','packages')
-                    if not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
-                        counts = decompose(vals.get('quantity',0), rec._packaging_factors())
-                        vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'), map(float,counts))))
-        return super().create(vals_list)
+                mode=vals.get('mode','add')
+                if mode=='add':
+                    # New task starts with the entire currently free balance.
+                    cap=rec._allocation_limit()
+                    if cap<=0:
+                        raise UserError(_('No hay saldo disponible para otra tarea.'))
+                    vals.setdefault('quantity',cap)
+                elif mode=='plan':
+                    vals.setdefault('quantity',rec.planned)
+                elif vals.get('task_id'):
+                    t=self.env['radis.pick.task'].browse(vals['task_id']).exists()
+                    t.check_access('read')
+                    if not t or t.order_line_id!=rec:
+                        raise AccessError(_('La tarea no pertenece a este producto.'))
+                    vals.setdefault('quantity',t.remaining)
+                packaging.initialize(vals,rec,vals.get('quantity',0))
+                if mode in ('add','split'):
+                    pairs=rec.order_id._candidates(rec)
+                    sector=vals.get('sector_id') or False
+                    user=vals.get('user_id') or False
+                    if mode=='add' and user and not sector:
+                        raise UserError(_('Seleccione el sector del responsable.'))
+                    load=rec.order_id._load() if pairs else {}
+                    pair=pl.suggested_assignment(pairs,load,sector,user)
+                    if mode=='split' and not pair:
+                        # The old location may have lost its responsible staff.
+                        pair=pl.choose_first(pairs,load)
+                    if mode=='add' and (sector or user) and (
+                        not pair or (user and pair[1]!=user)
+                    ):
+                        raise UserError(_('El sector o responsable ya no está autorizado para este producto.'))
+                    vals.update(sector_id=pair[0] if pair else False,user_id=pair[1] if pair else False)
+            prepared.append(vals)
+        return super().create(prepared)
 
     task_date=fields.Date('Fecha de preparación',default=lambda s:local_today())
     task_priority=fields.Selection(PRIORITIES,string='Prioridad',default='0')
@@ -75,6 +110,7 @@ class AllocateTask(models.TransientModel):
     reason=fields.Text('Motivo')
     allowed_sector_ids=fields.Many2many('radis.warehouse.node',compute='_allowed')
     allowed_user_ids=fields.Many2many('res.users',compute='_allowed')
+    assignment_warning=fields.Char(compute='_allowed')
     sku=fields.Char(related='line_id.sku')
     product_id=fields.Many2one(related='line_id.product_id')
     unit=fields.Selection(related='line_id.unit')
@@ -110,7 +146,7 @@ class AllocateTask(models.TransientModel):
                 else:
                     w.limit=line._allocation_limit()
 
-    @api.depends('line_id','sector_id')
+    @api.depends('line_id','sector_id','user_id','mode')
     def _allowed(self):
         for w in self:
             pairs=[]
@@ -118,11 +154,27 @@ class AllocateTask(models.TransientModel):
                 w.line_id.order_id._guard()
                 pairs=w.line_id.order_id._candidates(w.line_id)
             w.allowed_sector_ids=[fields.Command.set(sorted({s for s,u in pairs}))]
-            w.allowed_user_ids=[fields.Command.set(sorted({u for s,u in pairs if s==w.sector_id.id}))]
+            users=sorted({u for s,u in pairs if s==w.sector_id.id})
+            w.allowed_user_ids=[fields.Command.set(users)]
+            w.assignment_warning=False
+            if w.mode in ('add','split') and w.line_id:
+                if not pairs:
+                    w.assignment_warning=_('Este producto no tiene un sector con responsable autorizado en esta bodega.')
+                elif w.sector_id and not users:
+                    w.assignment_warning=_('Seleccione otro sector: el anterior ya no está disponible.')
+                elif w.user_id and w.user_id.id not in users:
+                    w.assignment_warning=_('Seleccione un responsable autorizado del sector.')
 
     @api.onchange('sector_id')
     def _change_sector(self):
-        if self.user_id and self.user_id not in self.allowed_user_ids: self.user_id=False
+        for w in self:
+            w.user_id=False
+            if w.line_id and w.sector_id and w.mode in ('add','split'):
+                order=w.line_id.order_id
+                order._guard()
+                pair=pl.suggested_assignment(order._candidates(w.line_id),order._load(),w.sector_id.id)
+                if pair:
+                    w.user_id=pair[1]
 
     def _apply(self):
         self.ensure_one(); require(self.env,SUP); self.check_access('read')
@@ -159,7 +211,7 @@ class AllocateTask(models.TransientModel):
         if self.user_id:
             if not self.sector_id: raise UserError(_('Seleccione el sector del responsable.'))
             candidates=[pair for pair in candidates if pair[1]==self.user_id.id]
-        pair=pl.choose(candidates,o._load())
+        pair=pl.choose_first(candidates,o._load())
         if not pair: raise UserError(_('No hay sector y responsable elegible para este producto y bodega.'))
         if t:
             self._reduce_task(t,n)
@@ -185,7 +237,7 @@ class AllocateTask(models.TransientModel):
         self._apply()
         limit=self.line_id._allocation_limit()
         if limit<=0: return form(self.line_id.order_id)
-        return open_wizard(self.create({'line_id':self.line_id.id,'mode':'add','quantity':limit,'task_date':self.task_date,'task_priority':self.task_priority}))
+        return open_wizard(self.create({'line_id':self.line_id.id,'mode':'add','task_date':self.task_date,'task_priority':self.task_priority}))
 
 
 class TaskSchedule(models.TransientModel):
@@ -269,16 +321,16 @@ class SelectReleaseLine(models.TransientModel):
 
     @api.model_create_multi
     def create(self,vals_list):
-        for vals in vals_list:
+        prepared=[]
+        for incoming in vals_list:
+            vals=dict(incoming)
             t=self.env['radis.pick.task'].browse(vals.get('task_id') or []).exists()
             if t:
                 t.check_access('read')
-                vals.update(packaging.factor_values(t.order_line_id))
                 vals['quantity_mode']='direct' if t.requires_serial else 'packages'
-                if not t.requires_serial and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
-                    f=(vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor'])
-                    vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'),map(float,decompose(vals.get('quantity',0),f)))))
-        return super().create(vals_list)
+                packaging.initialize(vals,t.order_line_id,max(0,round(t.consolidated-t.released,6)))
+            prepared.append(vals)
+        return super().create(prepared)
 
     @api.onchange('pack_pallets','pack_boxes','pack_plates','pack_extra')
     def _change_packages(self):
@@ -300,11 +352,11 @@ class SelectReleaseLine(models.TransientModel):
             l.packaging_out=l.after_summary=False
             try:
                 n=(l.quantity if l.requires_serial else packaging.calculate(l,l)) if l.include else 0
+                l.packaging_out=compact_quantity(n,f,l.unit)
                 if l.include and not 0<n<=l.available:
                     raise UserError(_('Ingrese una cantidad positiva que no supere lo disponible.'))
-                l.packaging_out=compact_quantity(n,f,l.unit)
                 l.after_summary=compact_quantity(round(l.available-n,6),f,l.unit)
-            except UserError as exc:
+            except (UserError,ValueError) as exc:
                 l.pack_error=str(exc)
 
     @api.depends('task_id.consolidated','task_id.released','quantity','include','pack_pallets','pack_boxes','pack_plates','pack_extra','pack_pallet_factor','pack_box_factor','pack_plate_factor','quantity_mode','requires_serial')

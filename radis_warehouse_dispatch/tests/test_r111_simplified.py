@@ -22,8 +22,10 @@ class SimpleDispatchTests(unittest.TestCase):
     def test_wizard_default_visible_for_nonserial_and_factors_not_inferred(self):
         for path,cls in [('wizard/planning.py','PickOperation'),('wizard/task_planning.py','AllocateTask')]:
             s=src(path,cls,'create')
-            self.assertIn('if not rec.requires_serial:',s)
-            self.assertIn("vals.setdefault('quantity_mode', 'packages')",s)
+            self.assertIn('packaging.initialize(',s)
+        init=(ROOT/'wizard/packaging.py').read_text()
+        self.assertIn("vals['quantity_mode']='direct'",init)
+        self.assertIn("vals.setdefault('quantity_mode','packages')",init)
         s=src('models/packaging.py','OrderLinePackaging','_packaging_factors')
         self.assertIn('conf.other_unit_confirmed',s)
         self.assertIn("data.get('factor_caja')",s)

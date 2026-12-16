@@ -1,5 +1,6 @@
 """Pure allocation and quantity rules; no Odoo dependency."""
 from decimal import Decimal
+import re
 
 
 def sector_candidates(sector_staff, eligible_users):
@@ -7,6 +8,33 @@ def sector_candidates(sector_staff, eligible_users):
     eligible = set(eligible_users)
     return sorted({(sector, user) for sector, staff in sector_staff.items()
                    for user in staff if user in eligible})
+
+
+def ordered_sector_candidates(sector_staff, eligible_users, sector_codes):
+    """Warehouse route order: human/natural order of the actual sector path."""
+    def key(pair):
+        sector,user=pair
+        path=str(sector_codes.get(sector) or '').casefold()
+        parts=tuple(int(x) if x.isdigit() else x for x in re.split(r'(\d+)',path))
+        return (parts,sector,user)
+    return sorted(sector_candidates(sector_staff,eligible_users),key=key)
+
+
+def choose_first(candidates, load, excluded=()):
+    """Use the first eligible sector, then balance only its own responsible staff."""
+    available=[c for c in candidates if c[0] not in excluded]
+    if not available:
+        return None
+    first=available[0][0]
+    return min((c for c in available if c[0]==first),key=lambda c:(load.get(c[1],0),c[1]))
+
+
+def suggested_assignment(candidates,load,sector_id=False,user_id=False):
+    """Preserve a valid explicit pair; otherwise select within the requested sector."""
+    pool=[c for c in candidates if not sector_id or c[0]==sector_id]
+    if user_id and (sector_id,user_id) in pool:
+        return (sector_id,user_id)
+    return choose_first(pool,load)
 
 
 def choose(candidates, load, excluded=()):

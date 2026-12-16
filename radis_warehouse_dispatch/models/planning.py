@@ -126,9 +126,10 @@ class PickOrder(models.Model):
         # Only explicit responsibility over an actual SKU sector qualifies.
         # Block/galpón responsibility is not a picking authorization.
         sectors=locations.parent_id.filtered(lambda n:n.level=='sector')
-        return pl.sector_candidates(
+        return pl.ordered_sector_candidates(
             {sector.id: sector.dispatch_responsible_ids.ids for sector in sectors},
             eligible.ids,
+            {sector.id: sector.full_code for sector in sectors},
         )
 
     def _load(self):
@@ -174,7 +175,7 @@ class PickOrder(models.Model):
                 load[task.user_id.id]+=1
             remainder=round(n-allocated,6)
             if remainder>0:
-                pair=pl.choose(candidates,load)
+                pair=pl.choose_first(candidates,load)
                 self._make_task(l,remainder,pair)
                 if pair: load[pair[1]]+=1
         self.sudo().write({'state':'active','planned_by':self.env.uid,'published_at':fields.Datetime.now()})

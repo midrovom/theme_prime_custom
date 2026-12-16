@@ -57,7 +57,7 @@ class Minimal(unittest.TestCase):
     def test_allocate_blocks_stale_quantity_under_lock(self):
         f=method('wizard/task_planning.py','AllocateTask','_apply',
                  SUP='sup',require=lambda *a:None,packaging=NS(calculate=calculate,description=ns['description']),
-                 amount=lambda n,*a:n,local_today=lambda:1,pl=NS(choose=lambda *a:(1,2)))
+                 amount=lambda n,*a:n,local_today=lambda:1,pl=NS(choose_first=lambda *a:(1,2)))
         order=NS(state='draft',current_dispatch_id=NS(state='preparing'),_guard=Mock(),_lock=Mock(),
                  _assert_output_resolved=Mock(),_candidates=lambda l:[(1,2)],_load=lambda:{},_make_task=Mock())
         line=NS(order_id=order,unit='m2',requires_serial=False,_packaging_factors=lambda:F,

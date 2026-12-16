@@ -6,7 +6,7 @@ from ..models.config import SUP
 from ..models import planning_logic as pl
 from .operations import open_wizard
 from . import packaging
-from ..models.packaging_logic import decompose, compact_quantity, loose_needed
+from ..models.packaging_logic import compact_quantity, loose_needed
 
 
 class PendingPlan(models.TransientModel):
@@ -81,31 +81,41 @@ class PickOperation(models.TransientModel):
             w.pack_after=round(cap-w.pack_total,6)
             if w.mode in ('shortage','defer') or (w.requires_serial and w.mode!='transfer') or w.pack_error:
                 continue
+            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
             if w.pack_total>cap:
                 w.pack_error=_('La cantidad supera lo pendiente.')
             elif w.pack_total<=0:
                 w.pack_error=_('Ingrese una cantidad mayor a cero.')
+                if not w.pack_total:
+                    w.pack_after_text=compact_quantity(cap,f,w.unit)
             else:
-                w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
                 w.pack_after_text=compact_quantity(w.pack_after,f,w.unit)
+
+    @api.onchange('pack_pallets','pack_boxes','pack_plates','pack_extra','quantity')
+    def _refresh_quantity_preview(self):
+        self._pack_preview()
 
     @api.model_create_multi
     def create(self,vals_list):
-        for vals in vals_list:
+        prepared=[]
+        for incoming in vals_list:
+            vals=dict(incoming)
             rec=self.env['radis.pick.task'].browse(vals.get('task_id') or []).exists()
             if rec:
                 rec.check_access('read'); rec.control_id._dispatch_check()
-                vals.update(packaging.factor_values(rec.sudo().order_line_id))
-                if not rec.requires_serial:
-                    vals.setdefault('quantity_mode','packages')
-                    if vals.get('mode') in ('pick','transfer','consolidate') and vals['quantity_mode'] == 'packages' and not any(k in vals for k in ('pack_pallets','pack_boxes','pack_plates','pack_extra')):
-                        # Prefill the outstanding quantity of this operation. Corrections start blank.
-                        cap=round(rec.picked-rec.consolidated,6) if vals['mode']=='consolidate' else rec.remaining
-                        counts = decompose(vals.get('quantity',cap), (vals['pack_pallet_factor'],vals['pack_box_factor'],vals['pack_plate_factor']))
-                        vals.update(dict(zip(('pack_pallets','pack_boxes','pack_plates','pack_extra'),map(float,counts))))
-                    elif vals.get('quantity') and not any(vals.get(k) for k in ('pack_pallet_factor','pack_box_factor','pack_plate_factor')):
-                        vals.setdefault('pack_extra',vals['quantity'])
-        return super().create(vals_list)
+                mode=vals.get('mode')
+                # Corrections deliberately start at zero; ordinary picking/consolidation
+                # uses the complete remaining quantity of this particular operation.
+                cap=0
+                if mode=='consolidate':
+                    cap=max(0,round(rec.picked-rec.consolidated,6))
+                elif mode in ('pick','transfer'):
+                    cap=rec.remaining
+                if rec.requires_serial and mode in ('pick','consolidate','correct'):
+                    cap=0 # a physical serial is scanned, not a quantity
+                packaging.initialize(vals,rec.sudo().order_line_id,cap)
+            prepared.append(vals)
+        return super().create(prepared)
 
     serial=fields.Char('Serie / IMEI')
     reason=fields.Text('Motivo')
@@ -135,7 +145,9 @@ class PickOperation(models.TransientModel):
             excluded=set(t.excluded_sector_ids.ids)
             if t.sector_id: excluded.add(t.sector_id.id)
             if self.retry_sectors and self.mode=='transfer': excluded=set()
-            pair=pl.choose(o._candidates(line),o._load(),excluded)
+            # Even when retrying discarded sectors, do not recreate the exact same assignment.
+            candidates=[p for p in o._candidates(line) if p!=(t.sector_id.id,t.user_id.id)]
+            pair=pl.choose_first(candidates,o._load(),excluded)
             if pair and pair==(t.sector_id.id,t.user_id.id): raise UserError(_('Seleccione otro sector o corrija la ubicación antes de reasignar.'))
             t.sudo().write({'assigned':round(t.assigned-n,6)})
             if t.picked and not t.remaining and not t.completed_at:

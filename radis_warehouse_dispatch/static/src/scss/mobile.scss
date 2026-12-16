@@ -155,3 +155,14 @@
 .radis_release_tablet .radis_min_metric .o_field_widget { font-weight: 600; overflow-wrap: anywhere; }
 .radis_min_qty .radis_min_inputs { max-width: 670px; }
 .radis_dispatch_cards .radis_min_card_total { border: 1px solid rgba(25,135,84,.18); background: rgba(25,135,84,.06); border-radius: .5rem; padding: .55rem; margin: .45rem 0; }
+
+// R1.17: responsibility visible immediately; compact two-column assignment.
+.radis_min_qty {
+    .radis_assign_panel { margin: .45rem 0 .65rem; }
+    .radis_assign_grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: .55rem .9rem; }
+    .radis_assign_grid .radis_min_input .o_field_widget { min-width: 0; }
+    .radis_assign_grid .radis_min_input .o_input { min-height: 44px; }
+    .radis_assignment_warning { grid-column: 1 / -1; color: #9a4810; background: rgba(255,193,7,.12); border-radius: .4rem; padding: .45rem .65rem; overflow-wrap: anywhere; }
+    .radis_assign_reason { grid-column: 1 / -1; }
+    @media (max-width: 480px) { .radis_assign_grid { grid-template-columns: 1fr; } }
+}
