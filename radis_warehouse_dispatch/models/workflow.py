@@ -210,6 +210,6 @@ class TaskWorkflow(models.Model):
 
     def visual_pick_data(self):
         data=super().visual_pick_data()
-        data['scheduled_start']=fields.Date.to_string(self.scheduled_start) if self.scheduled_start else ''
+        data['scheduled_start']=self.scheduled_start.strftime('%d/%m/%Y') if self.scheduled_start else False
         data['scheduled_future']=bool(self.scheduled_start and self.scheduled_start>local_today())
         return data

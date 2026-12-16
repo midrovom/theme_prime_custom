@@ -59,3 +59,13 @@ export function currentTab(nav, action, fallback = "dispatch") {
     if (action.tag === "radis_smart_warehouse.dashboard") return "organize";
     return fallback;
 }
+
+// Compact viewport OR actual mobile/tablet. Preserve top desktop menus even on
+// a large touchscreen laptop with a mouse; iPads in desktop-UA mode are tablets.
+export const COMPACT_QUERY = "(max-width: 767px), (pointer: coarse) and (hover: none)";
+export function isCompactDevice(matches, device = {}) {
+    const agent = device.userAgent || "";
+    return Boolean(matches || device.userAgentData?.mobile
+        || /Android|iPhone|iPad|iPod|Mobile/i.test(agent)
+        || (device.platform === "MacIntel" && Number(device.maxTouchPoints) > 1));
+}

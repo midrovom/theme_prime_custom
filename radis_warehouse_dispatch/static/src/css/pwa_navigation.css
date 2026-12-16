@@ -76,3 +76,11 @@ body.radis_warehouse_pwa .o_main_navbar .o_menu_sections { display: none !import
     .radis_task_schedule_strip { gap: 6px; padding: 8px; }
     .radis_task_schedule_item strong { font-size: 13px; }
 }
+.radis_freight_overview .radis_task_schedule_item strong,
+.radis_freight_overview .radis_task_schedule_item .o_field_widget {
+    color: #224b3c;
+    font-size: 15px;
+    font-weight: 700;
+    overflow-wrap: anywhere;
+}
+.radis_freight_overview small { font-size: 11px; color: #6e5e2a; }

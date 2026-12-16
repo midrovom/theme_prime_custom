@@ -5,7 +5,7 @@ import fs from "node:fs";
 const logic = fs.readFileSync(new URL("../static/src/js/pwa_menu_logic.js", import.meta.url),"utf8");
 const component = fs.readFileSync(new URL("../static/src/js/pwa_navigation.js", import.meta.url),"utf8").replace(/^import .*;$/gm, "");
 const load = source => import("data:text/javascript;base64,"+Buffer.from(source).toString("base64"));
-const {buildNavigation,currentTab,ROOT} = await load(logic);
+const {buildNavigation,currentTab,ROOT,isCompactDevice,COMPACT_QUERY} = await load(logic);
 function leaf(id, xmlid, name) {return {id,xmlid,name,actionID:id+100,childrenTree:[]};}
 const dashboard = leaf(1,"radis_smart_warehouse.menu_dashboard","Centro de control");
 const organize = leaf(2,"radis_warehouse_dispatch.menu_warehouse_organize","Organizar");
@@ -64,13 +64,15 @@ test("component navigation calls Odoo menu service and clears outside Warehouse"
         const document={body:{classList:{toggle:(c,on)=>on?classes.add(c):classes.delete(c),remove:c=>classes.delete(c)}}};
         class Component {}
         const registry={category:()=>({add:()=>{}})};
-        const hooks={mounted:[],effects:[],bus:{}};
+        const hooks={mounted:[],unmount:[],effects:[],bus:{}};
+        const media={matches:true,handler:null,addEventListener:(e,fn)=>{media.handler=fn},removeEventListener:()=>{media.handler=null}};
+        const window={matchMedia:()=>media,navigator:{userAgent:"Desktop",platform:"Win32",maxTouchPoints:0}};
         const services={};
         const useState=s=>s, useRef=()=>({el:null}),useService=n=>services[n];
         const useBus=(bus,name,fn)=>{hooks.bus[name]=fn;};
-        const onMounted=fn=>hooks.mounted.push(fn);
+        const onMounted=fn=>hooks.mounted.push(fn), onWillUnmount=fn=>hooks.unmount.push(fn);
         const useEffect=(fn,dep)=>hooks.effects.push({fn,dep});
-        export {services,hooks,classes};
+        export {services,hooks,classes,media};
     `;
     const mod=await load(logic+"\n"+mocks+"\n"+component);
     const app=tree(true,true); let current=app; let selected=[];
@@ -89,8 +91,29 @@ test("component navigation calls Odoo menu service and clears outside Warehouse"
     mod.services.menu.selectMenu=async()=>{throw Error("no")};
     await c.openMenu(c.state.nav.dispatch,"dispatch");
     assert.equal(c.state.busy,false);assert.equal(c.state.active,"organize");
+    // Device detection changes the bar, not the active native action or selection.
+    mod.media.matches=false; mod.media.handler();
+    assert.equal(c.state.nav,null);
+    cleanup();assert(!mod.classes.has("radis_warehouse_pwa"));
+    const count=selected.length;
+    mod.media.matches=true; mod.media.handler();
+    assert(c.state.nav);assert.equal(selected.length,count);
     current={xmlid:"sale.sale_menu_root"};
     mod.hooks.bus["MENUS:APP-CHANGED"]();
     assert.equal(c.state.nav,null);
     cleanup();assert(!mod.classes.has("radis_warehouse_pwa"));
+    mod.hooks.unmount[0]();assert.equal(mod.media.handler,null);
+});
+
+test("desktop, tablet, mobile and resize detection", () => {
+    const desktop={userAgent:"Mozilla/5.0 Windows NT",platform:"Win32",maxTouchPoints:0};
+    assert.equal(isCompactDevice(false,desktop),false);
+    assert.equal(isCompactDevice(false,{...desktop,maxTouchPoints:10}),false); // wide touchscreen laptop
+    assert.equal(isCompactDevice(true,desktop),true); // narrow viewport
+    assert.equal(isCompactDevice(false,{userAgent:"Mozilla/5.0 Android tablet"}),true);
+    assert.equal(isCompactDevice(false,{userAgent:"Mozilla/5.0 iPhone"}),true);
+    assert.equal(isCompactDevice(false,{platform:"MacIntel",maxTouchPoints:5,userAgent:"Macintosh"}),true); // iPad desktop UA
+    assert.equal(isCompactDevice(false,{platform:"MacIntel",maxTouchPoints:0}),false);
+    assert.equal(isCompactDevice(false,{userAgentData:{mobile:true}}),true);
+    assert(COMPACT_QUERY.includes("pointer: coarse"));
 });

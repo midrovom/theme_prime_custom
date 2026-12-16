@@ -1,8 +1,8 @@
 /** @odoo-module **/
-import { Component, useState, onMounted, useEffect, useRef } from "@odoo/owl";
+import { Component, useState, onMounted, onWillUnmount, useEffect, useRef } from "@odoo/owl";
 import { registry } from "@web/core/registry";
 import { useBus, useService } from "@web/core/utils/hooks";
-import { ROOT, buildNavigation, currentTab } from "./pwa_menu_logic";
+import { ROOT, buildNavigation, currentTab, COMPACT_QUERY, isCompactDevice } from "./pwa_menu_logic";
 
 export class WarehouseBottomNavigation extends Component {
     static template = "radis_warehouse_dispatch.BottomNavigation";
@@ -13,7 +13,17 @@ export class WarehouseBottomNavigation extends Component {
         this.moreButton = useRef("moreButton");
         this.closeButton = useRef("closeButton");
         this.state = useState({nav: null, active: "dispatch", more: false, busy: false});
-        onMounted(() => this.refresh());
+        this.deviceMedia = window.matchMedia(COMPACT_QUERY);
+        this.deviceChanged = () => this.refresh();
+        onMounted(() => {
+            if (this.deviceMedia.addEventListener) this.deviceMedia.addEventListener("change", this.deviceChanged);
+            else if (this.deviceMedia.addListener) this.deviceMedia.addListener(this.deviceChanged);
+            this.refresh();
+        });
+        onWillUnmount(() => {
+            if (this.deviceMedia.removeEventListener) this.deviceMedia.removeEventListener("change", this.deviceChanged);
+            else if (this.deviceMedia.removeListener) this.deviceMedia.removeListener(this.deviceChanged);
+        });
         useBus(this.env.bus, "MENUS:APP-CHANGED", () => this.refresh());
         useBus(this.env.bus, "ACTION_MANAGER:UI-UPDATED", () => this.refresh());
         useEffect(
@@ -33,7 +43,7 @@ export class WarehouseBottomNavigation extends Component {
         // A custom theme with a different menu service must not block the web client.
         try {
             const app = this.menu.getCurrentApp();
-            if (!app || app.xmlid !== ROOT) {
+            if (!app || app.xmlid !== ROOT || !isCompactDevice(this.deviceMedia.matches, window.navigator)) {
                 this.state.nav = null;
                 this.state.more = false;
                 return;
