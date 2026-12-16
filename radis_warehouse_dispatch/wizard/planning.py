@@ -16,8 +16,11 @@ class PendingPlan(models.TransientModel):
 
     def action_prepare(self):
         self.ensure_one(); self.check_access('read'); self.wizard_id.check_access('read')
-        order=self.env['radis.pick.order']._from_document(self.wizard_id.control_id,self.document_id)
-        return {'type':'ir.actions.act_window','res_model':order._name,'res_id':order.id,'view_mode':'form','target':'current'}
+        self.wizard_id.control_id._dispatch_check()
+        self.document_ref.check_access('read')
+        if not self.document_ref or self.document_ref.control_id!=self.wizard_id.control_id:
+            raise UserError(_('Actualice los documentos pendientes.'))
+        return self.document_ref.action_plan()
 
 
 class LegacyPickGuard(models.TransientModel):
@@ -223,7 +226,7 @@ class PendingBatchPlan(models.TransientModel):
         from ..models.config import require
         require(self.env,SUP)
         rows=self.row_ids.filtered('selected')
-        if not rows: raise UserError(_('Seleccione los documentos de esta página que desea planificar.'))
-        orders=self.env['radis.pick.order']
-        for row in rows: orders |= orders._from_document(self.control_id,row.document_id)
-        return {'type':'ir.actions.act_window','name':'Borradores seleccionados','res_model':'radis.pick.order','view_mode':'list,form','domain':[('id','in',orders.ids)],'target':'current'}
+        docs=rows.mapped('document_ref')
+        if not docs or len(docs)!=len(rows) or any(d.control_id!=self.control_id for d in docs):
+            raise UserError(_('Seleccione documentos vigentes de esta bodega.'))
+        return docs.action_plan_selected()

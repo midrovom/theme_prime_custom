@@ -55,20 +55,14 @@ class PendingDocument(models.Model):
 
     def action_plan_selected(self):
         require(self.env,SUP); self.check_access('read')
-        if not self: raise UserError(_('Seleccione documentos para planificar.'))
-        orders=self.env['radis.pick.order']
-        for doc in self.sorted('id'):
-            doc.control_id._dispatch_check()
-            orders |= orders._from_document(doc.control_id,doc.document_id)
-        return {'type':'ir.actions.act_window','name':_('Órdenes seleccionadas'),'res_model':orders._name,'view_mode':'kanban,list,form','domain':[('id','in',orders.ids)],'target':'current'}
+        return self.env['radis.pick.quick.prepare']._open_for_documents(self)
 
     line_ids=fields.One2many('radis.dispatch.pending.line','document_ref')
     _sql_constraints=[('identity_unique','unique(company_id,control_id,document_type,document_id)','Documento pendiente duplicado.')]
 
     def action_plan(self):
         self.ensure_one(); require(self.env,SUP); self.check_access('read'); self.control_id._dispatch_check()
-        order=self.env['radis.pick.order']._from_document(self.control_id,self.document_id)
-        return {'type':'ir.actions.act_window','res_model':order._name,'res_id':order.id,'view_mode':'form','target':'current'}
+        return self.env['radis.pick.quick.prepare']._open_for_documents(self,partial=True)
 
     @api.model
     def _detail_for(self,control,doc):

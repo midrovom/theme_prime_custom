@@ -1,0 +1,59 @@
+<odoo>
+ <record id="view_quick_prepare_form" model="ir.ui.view">
+  <field name="name">radis.pick.quick.prepare.form</field><field name="model">radis.pick.quick.prepare</field>
+  <field name="arch" type="xml">
+   <form string="Enviar a preparar" class="radis_quick_prepare radis_tablet_flow">
+    <field name="mode" invisible="1"/><field name="done" invisible="1"/><field name="result_warning" invisible="1"/>
+    <field name="document_ids" invisible="1"/><field name="has_pallet" invisible="1"/><field name="has_box" invisible="1"/><field name="has_plate" invisible="1"/>
+    <field name="has_available" invisible="1"/><field name="replaces_draft" invisible="1"/><field name="has_plan" invisible="1"/>
+    <div invisible="done">
+     <div class="radis_quick_title" invisible="mode != 'bulk'"><field name="document_count" nolabel="1" readonly="1"/> documentos seleccionados</div>
+     <div class="radis_quick_title" invisible="mode != 'partial'"><field name="document_label" nolabel="1" readonly="1"/></div>
+     <group col="4"><field name="task_date"/><field name="task_priority"/></group>
+     <div invisible="mode != 'bulk'" class="radis_quick_hint">Se enviará todo el saldo disponible de cada documento. Las tareas publicadas con responsable no cambian. Los borradores anteriores se programan con esta fecha.</div>
+     <div invisible="mode != 'partial'">
+      <div class="alert alert-warning py-2" invisible="not replaces_draft">Las tareas del borrador anterior no estaban publicadas. Se sustituirán por las cantidades y fecha de esta selección.</div>
+      <div class="radis_quick_toolbar">
+       <div class="radis_quick_hint">Marque los productos y ajuste sus cantidades.</div>
+       <div invisible="not has_available" class="d-flex flex-wrap gap-1">
+        <button name="action_select_all" type="object" string="Seleccionar todos" class="btn btn-link"/>
+        <button name="action_select_none" type="object" string="Quitar selección" class="btn btn-link"/>
+       </div>
+      </div>
+      <div invisible="has_available" class="alert alert-success py-2">Todo el saldo está ya comprometido en tareas de preparación o salidas. No se duplicará.</div>
+      <field name="line_ids" nolabel="1" class="radis_quick_lines">
+       <list editable="bottom" create="0" delete="0" open_form_view="0" decoration-danger="entry_error" decoration-muted="available == 0">
+        <field name="line_key" column_invisible="1"/><field name="unit" column_invisible="1"/><field name="requires_serial" column_invisible="1"/><field name="available" column_invisible="1"/>
+        <field name="pack_pallet_factor" column_invisible="1"/><field name="pack_box_factor" column_invisible="1"/><field name="pack_plate_factor" column_invisible="1"/>
+        <field name="include" readonly="available == 0" width="62px"/>
+        <field name="description" readonly="1" width="210px"/>
+        <field name="sku" optional="hide" readonly="1"/>
+        <field name="pending_summary" widget="radis_quantity_summary" readonly="1" optional="hide"/>
+        <field name="covered_summary" widget="radis_quantity_summary" readonly="1" optional="hide"/>
+        <field name="available_summary" widget="radis_quantity_summary" readonly="1" width="142px"/>
+        <field name="pack_pallets" digits="[18,0]" options="{'type':'number','step':1,'format':False}" column_invisible="not parent.has_pallet" readonly="not include or pack_pallet_factor &lt;= 0" width="78px"/>
+        <field name="pack_boxes" digits="[18,0]" options="{'type':'number','step':1,'format':False}" column_invisible="not parent.has_box" readonly="not include or pack_box_factor &lt;= 0" width="78px"/>
+        <field name="pack_plates" digits="[18,0]" options="{'type':'number','step':1,'format':False}" column_invisible="not parent.has_plate" readonly="not include or pack_plate_factor &lt;= 0" width="78px"/>
+        <field name="pack_extra" string="Sueltas" options="{'type':'number','step':0.000001,'format':False}" readonly="not include" width="92px"/>
+        <field name="entry_summary" widget="radis_quantity_summary" readonly="1" width="150px"/>
+        <field name="after_summary" widget="radis_quantity_summary" readonly="1" width="150px"/>
+        <field name="entry_error" column_invisible="1"/>
+       </list>
+      </field>
+      <div class="radis_quick_hint">El total se calcula con los embalajes ingresados. Las cantidades no seleccionadas quedan pendientes.</div>
+     </div>
+    </div>
+    <div invisible="not done">
+     <div class="radis_quick_title">Resultado de la programación</div>
+     <field name="result" nolabel="1" readonly="1" class="radis_quick_result"/>
+    </div>
+    <footer>
+     <button name="action_send" type="object" string="Enviar a preparar" class="oe_highlight radis_touch" invisible="done or (mode == 'partial' and not has_available)"/>
+     <button name="action_view_plan" type="object" string="Ver preparación" class="btn-secondary" invisible="done or mode != 'partial' or not has_plan"/>
+     <button string="Cancelar" special="cancel" invisible="done"/>
+     <button string="Cerrar" special="cancel" invisible="not done" class="oe_highlight"/>
+    </footer>
+   </form>
+  </field>
+ </record>
+</odoo>

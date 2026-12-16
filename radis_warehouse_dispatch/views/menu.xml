@@ -3,7 +3,7 @@
  <menuitem id="menu_agendas" name="Agendas" parent="menu_dispatch" sequence="50" groups="group_supervisor"/>
  <menuitem id="menu_analysis" name="Indicadores e historial" parent="menu_dispatch" sequence="60" groups="group_supervisor"/>
  <menuitem id="menu_more" name="Operaciones adicionales" parent="menu_dispatch" sequence="70" groups="group_supervisor"/>
- <menuitem id="menu_pending" name="Pedidos por despachar" parent="menu_dispatch" action="action_pending" sequence="10" groups="group_supervisor"/>
+ <menuitem id="menu_pending" name="Documentos pendientes" parent="menu_dispatch" action="action_pending" sequence="10" groups="group_supervisor"/>
  <menuitem id="menu_preparing" name="En preparación" parent="menu_more" action="action_dispatch_preparing" sequence="10" groups="group_supervisor"/>
  <menuitem id="menu_ready" name="Salidas por confirmar" parent="menu_dispatch" action="action_dispatch_ready" sequence="30" groups="group_supervisor"/>
  <menuitem id="menu_generate" name="Generar guías por lote" parent="menu_more" action="action_batch_wizard" sequence="20" groups="group_supervisor"/>

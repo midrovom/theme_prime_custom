@@ -38,3 +38,5 @@ access_pick_release_select_supervisor,Seleccionar tareas de salida,model_radis_p
 access_dispatch_plate_factor_admin,Equivalencias placa admin,model_radis_dispatch_plate_factor,group_admin,1,1,1,1
 access_pick_release_select_line_supervisor,Cantidades de salida supervisor,model_radis_pick_release_select_line,group_supervisor,1,1,1,1
 access_pick_allocate_choose_supervisor,Elegir producto supervisor,model_radis_pick_allocate_choose,group_supervisor,1,1,1,1
+access_quick_prepare_supervisor,Preparación directa supervisor,model_radis_pick_quick_prepare,group_supervisor,1,1,1,1
+access_quick_prepare_line_supervisor,Productos preparación directa supervisor,model_radis_pick_quick_prepare_line,group_supervisor,1,1,1,1

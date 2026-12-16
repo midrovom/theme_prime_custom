@@ -19,10 +19,10 @@ class MobileContract(unittest.TestCase):
         self.assertEqual(p.warehouse_summary({('FA','01','001',''):[{}]}, {'1':9}), [('001',1,False)])
     def test_report_empty(self):
         self.assertEqual(p.warehouse_summary({}, {'ABS':4}), [])
-    def test_pending_direct_kanban(self):
+    def test_pending_direct_list_for_mass_selection(self):
         a=record('views/wizards.xml','action_pending')
         self.assertEqual(a.find("field[@name='res_model']").text,'radis.dispatch.pending.document')
-        self.assertEqual(a.find("field[@name='view_mode']").text,'kanban,list,form')
+        self.assertEqual(a.find("field[@name='view_mode']").text,'list,kanban,form')
         self.assertEqual(a.find("field[@name='target']").text,'current')
     def test_sync_without_selection(self):
         for v in ['kanban','list']:
