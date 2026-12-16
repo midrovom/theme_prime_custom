@@ -44,6 +44,14 @@ class QuickPendingDocument(models.Model):
         orders = {keys(o):o for o in self.env['radis.pick.order'].search(scope)}
         configs = {c.company_id.id:c for c in self.env['radis.dispatch.config'].sudo().search([
             ('company_id','in',self.company_id.ids),('active','=',True)])}
+        # Read confirmed (non-restored) exits in one query. The computed
+        # order-line balance also reads the ERP snapshot, which is not needed here.
+        active_ids = [o.id for o in orders.values() if o.state == 'active']
+        confirmed = defaultdict(list)
+        if active_ids:
+            for release in self.env['radis.pick.release'].sudo().search([
+                ('task_id.order_id','in',active_ids),('dispatch_id.state','=','confirmed'),('restored','=',False)]):
+                confirmed[release.task_id.order_line_id.id].append(release.quantity)
         for doc in self:
             o = orders.get(keys(doc))
             doc.quick_has_plan = bool(o)
@@ -62,20 +70,34 @@ class QuickPendingDocument(models.Model):
             by = {l.line_key:l for l in o.line_ids}
             free = 0
             inconsistent=False
+            seen = set()
             for data in doc.line_ids.sudo().mapped('source_data'):
                 if not isinstance(data, dict):
+                    inconsistent = True
                     continue
-                line = by.get(data.get('linea_id'))
-                if not line:
-                    free += 1
+                key = data.get('linea_id')
+                if not isinstance(key, str) or not key or key in seen:
+                    inconsistent = True
+                    continue
+                seen.add(key)
+                line = by.get(key)
+                unit = data.get('unidad') or ''
+                # A newly added or changed ERP row needs review, just as in
+                # _quick_snapshot; do not advertise it as schedulable.
+                if (not line or data.get('sku') != line.sku
+                        or not isinstance(unit, str)
+                        or (unit.strip() and unit.strip().lower() != line.unit)
+                        or type(data.get('requiere_serie')) is not bool
+                        or data['requiere_serie'] != line.requires_serial):
+                    inconsistent = True
                     continue
                 try:
-                    _, balance = preparation_balance(data['cantidad_pendiente'], line.task_ids.mapped('assigned'),
-                        [line.confirmed_output_qty], line.task_ids.filtered(lambda t:(t.deferred or not t.user_id) and t.remaining>0).mapped('remaining'))
+                    balance = preparation_balance(data.get('cantidad_pendiente'), line.task_ids.mapped('assigned'),
+                        confirmed.get(line.id, []), line.task_ids.filtered(lambda t:(t.deferred or not t.user_id) and t.remaining>0).mapped('remaining'))[1]
                     free += int(balance > 0)
                 except ValueError:
-                    inconsistent=True
-            doc.quick_free_lines = free
+                    inconsistent = True
+            doc.quick_free_lines = 0 if inconsistent else free
             if inconsistent:
                 doc.quick_status = _('Revisar saldo')
             elif o._output_blockers():
