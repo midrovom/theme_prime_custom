@@ -33,18 +33,24 @@ class DispatchDirectLogistics(models.Model):
     local_publication_retry = fields.Datetime(copy=False, index=True, readonly=True)
     local_reference_response = fields.Json('Referencias ERP conciliadas', copy=False, groups=SUP, readonly=True)
     local_guide_ids = fields.One2many('transcash.guia', 'radis_dispatch_id', groups=OP)
-    picked_summary = fields.Char('Recogido por unidad', compute='_unit_summaries')
-    pending_summary = fields.Char('Pendiente por unidad', compute='_unit_summaries')
+    picked_summary = fields.Char('En esta salida', compute='_unit_summaries')
+    pending_summary = fields.Char('Pendiente ERP (registro)', compute='_unit_summaries')
 
-    @api.depends('line_ids.picked', 'line_ids.pending', 'line_ids.unit')
+    @api.depends('line_ids.picked', 'line_ids.pending', 'line_ids.unit', 'line_ids.outgoing_summary', 'line_ids.pending_summary')
     def _unit_summaries(self):
         for d in self:
+            # A single product can be shown with its exact packaging breakdown.
+            # Never sum pallets/cases/plates of different SKUs.
+            if len(d.line_ids) == 1:
+                d.picked_summary = d.line_ids.outgoing_summary
+                d.pending_summary = d.line_ids.pending_summary
+                continue
             def summary(field):
                 sums = {}
                 for line in d.line_ids:
                     unit = line.unit or 'unidad'
                     sums[unit] = sums.get(unit, 0) + line[field]
-                return ' · '.join('%s %s' % (format(n, '.6f').rstrip('0').rstrip('.'), u)
+                return ' / '.join('%s %s' % (format(n, '.6f').rstrip('0').rstrip('.'), 'm²' if u == 'm2' else u)
                                   for u, n in sorted(sums.items()) if n) or '0'
             d.picked_summary = summary('picked')
             d.pending_summary = summary('pending')

@@ -34,14 +34,13 @@
       <t t-set="d" t-value="state.data"/>
       <div class="radis_pick_layout"><div class="radis_pick_context"><div class="radis_visual_product"><img t-if="d.product_id" t-att-src="'/web/image/product.product/'+d.product_id+'/image_128'" alt="Producto"/><div><small t-esc="d.sku"/><h3 t-esc="d.product" class="radis_product_title"/><span>Documento: <t t-esc="d.document"/></span><small t-esc="d.user"/></div></div>
       <section class="radis_pick_summary">
- <div class="radis_pick_note">Total tarea: <strong t-esc="d.assigned_summary"/></div>
- <div class="radis_pick_balance"><span>Por recoger</span><strong><t t-esc="d.remaining"/> <t t-esc="d.base_unit || d.unit"/></strong></div>
- <div t-if="d.packaging_parts and d.packaging_parts.length" class="radis_pick_equivalents">
-   <div t-foreach="d.packaging_parts" t-as="part" t-key="part.key" class="radis_pick_equivalent">
-     <span t-esc="part.label"/><strong t-esc="part.value"/>
+ <div class="radis_qty_map_metrics">
+   <div t-foreach="d.quantity_metrics" t-as="metric" t-key="metric.key" t-att-class="'radis_qty_value '+(metric.key === 'remaining' ? 'radis_qty_pending' : '')">
+     <span class="radis_qty_map_label" t-esc="metric.label"/>
+     <strong class="radis_qty_total" t-esc="metric.total"/>
+     <div t-if="metric.distribution" class="radis_qty_equivalence"><span>Equivale a:</span> <t t-esc="metric.distribution"/></div>
    </div>
  </div>
- 
  <small t-if="d.serial">Registrar por serie / IMEI.</small>
 </section><div class="radis_visual_route"><small>DIRÍGETE A</small><strong t-esc="d.warehouse"/><div class="radis_visual_path"><span t-esc="d.root"/><i class="fa fa-angle-right"/><span t-esc="d.block || 'Sin bloque'"/><i class="fa fa-angle-right"/><span class="radis_sector_target" t-esc="d.sector || 'Sin sector asignado'"/></div><small t-esc="d.sector_path"/><p t-if="d.sector_note" t-esc="d.sector_note"/></div>
       <div class="radis_visual_staging"><i class="fa fa-archive"/> <strong>Después de recoger: </strong><t t-esc="d.staging || 'Zona de consolidación por definir'"/></div>

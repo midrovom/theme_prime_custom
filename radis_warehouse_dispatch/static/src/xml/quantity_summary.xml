@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="radis_warehouse_dispatch.QuantitySummary">
+        <div class="radis_qty_value">
+            <strong class="radis_qty_total" t-esc="parts.total"/>
+            <div t-if="parts.distribution" class="radis_qty_equivalence">
+                <span>Equivale a:</span> <t t-esc="parts.distribution"/>
+            </div>
+            <small t-if="parts.note" class="text-warning d-block" t-esc="parts.note"/>
+        </div>
+    </t>
+</templates>

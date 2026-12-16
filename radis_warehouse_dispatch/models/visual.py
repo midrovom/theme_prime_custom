@@ -1,6 +1,6 @@
 """Visual responsibility management and task-specific collection map."""
 from collections import defaultdict
-from .packaging_logic import suggestion, target_parts, compact_breakdown, compact_quantity
+from .packaging_logic import suggestion, target_parts, compact_breakdown, compact_quantity, quantity_display
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, UserError
 from .config import OP, SUP, ADM, require
@@ -211,21 +211,26 @@ class VisualTask(models.Model):
     assigned_summary = fields.Char('Total de la tarea',compute='_compute_task_packaging')
     remaining_summary = fields.Char('Pendiente',compute='_compute_task_packaging')
 
-    @api.depends('assigned', 'remaining', 'requires_serial', 'unit', 'order_line_id')
+    picked_summary = fields.Char('Preparado',compute='_compute_task_packaging')
+    consolidated_summary = fields.Char('Consolidado',compute='_compute_task_packaging')
+    released_summary = fields.Char('Incluido en salidas',compute='_compute_task_packaging')
+    initial_assigned_summary = fields.Char('Asignado originalmente',compute='_compute_task_packaging')
+    transferred_out_summary = fields.Char('Saldo transferido / aplazado',compute='_compute_task_packaging')
+
+    @api.depends('assigned','remaining','picked','consolidated','released','initial_assigned','transferred_out','requires_serial','unit','order_line_id')
     def _compute_task_packaging(self):
         for t in self:
-            t.assigned_packaging = t.remaining_packaging = False
-            t.assigned_summary=compact_quantity(t.assigned,(0,0,0),t.unit)
-            t.remaining_summary=compact_quantity(t.remaining,(0,0,0),t.unit)
-            if not t.order_line_id or t.requires_serial:
-                continue
-            factors = t.order_line_id.sudo()._packaging_factors()
-            unit = 'm²' if t.unit == 'm2' else 'unidad ERP'
-            t.assigned_packaging = compact_breakdown(t.assigned, factors, unit)
-            t.remaining_packaging = compact_breakdown(t.remaining, factors, unit)
-            t.assigned_summary=compact_quantity(t.assigned,factors,t.unit)
-            t.remaining_summary=compact_quantity(t.remaining,factors,t.unit)
-
+            f = t.order_line_id.sudo()._display_packaging_factors() if t.order_line_id and not t.requires_serial else (0,0,0)
+            unit = t.unit or 'unidad'
+            t.assigned_packaging = compact_breakdown(t.assigned, f, unit)
+            t.remaining_packaging = compact_breakdown(t.remaining, f, unit)
+            t.assigned_summary = compact_quantity(t.assigned,f,unit)
+            t.remaining_summary = compact_quantity(t.remaining,f,unit)
+            t.picked_summary = compact_quantity(t.picked,f,unit)
+            t.consolidated_summary = compact_quantity(t.consolidated,f,unit)
+            t.released_summary = compact_quantity(t.released,f,unit)
+            t.initial_assigned_summary = compact_quantity(t.initial_assigned,f,unit)
+            t.transferred_out_summary = compact_quantity(t.transferred_out,f,unit)
 
     def _visual_read_guard(self):
         self.ensure_one(); require(self.env, OP); self.check_access('read'); self.control_id._dispatch_check()
@@ -245,7 +250,7 @@ class VisualTask(models.Model):
         matches = self.location_ids
         locations = self.env['radis.warehouse.node'].search([('parent_id', '=', sector.id), ('level', '=', 'location')]) if sector else self.env['radis.warehouse.node']
         unit_labels = dict(self._fields['unit']._description_selection(self.env))
-        factors = self.order_line_id.sudo()._packaging_factors() if not self.requires_serial else (0,0,0)
+        factors = self.order_line_id.sudo()._display_packaging_factors() if not self.requires_serial else (0,0,0)
         base_unit = 'm²' if self.unit == 'm2' else (self.unit or 'unidad')
         return {'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
                 'document': self.document_number, 'warehouse': self.control_id.display_name,
@@ -257,6 +262,11 @@ class VisualTask(models.Model):
                 'packaging_parts': [p for p in target_parts(self.remaining, factors, base_unit) if p['available'] and p['value'] != '0'] if not self.requires_serial and any(factors) else [],
                 'base_unit': base_unit,
                 'assigned_summary': compact_quantity(self.assigned,factors,base_unit),
+                'quantity_metrics': [
+                    dict(key=key, label=label, **quantity_display(value, factors, base_unit))
+                    for key,label,value in [('remaining',_('Por recoger'),self.remaining),
+                        ('assigned',_('Total de la tarea'),self.assigned),('picked',_('Preparado'),self.picked)]
+                ],
                 'can_manage': self.env.user.has_group(SUP),
                 'deferred': self.deferred, 'serial': self.requires_serial, 'staging': self.staging, 'user': self.user_id.name,
                 'can_pick': bool(self.can_operate and (sector.id, self.env.uid) in self.order_id.sudo()._candidates(self.order_line_id.sudo())),
@@ -272,3 +282,17 @@ class VisualTask(models.Model):
             raise UserError(_('Seleccione una ubicación válida y una tarea con saldo pendiente.'))
         self.action_start()
         return self.env['radis.pick.operation'].create({'task_id': self.id, 'mode': 'pick', 'location_id': location_id})._open()
+
+
+class VisualPickEvent(models.Model):
+    _inherit = 'radis.pick.event'
+
+    quantity_summary = fields.Char('Cantidad',compute='_compute_quantity_summary')
+
+    @api.depends('quantity','unit','task_id.order_line_id','task_id.requires_serial')
+    def _compute_quantity_summary(self):
+        for event in self:
+            task = event.task_id
+            factors = task.order_line_id.sudo()._display_packaging_factors() if task and not task.requires_serial else (0,0,0)
+            value = event.quantity
+            event.quantity_summary = ('−' if value < 0 else '') + compact_quantity(abs(value),factors,event.unit)

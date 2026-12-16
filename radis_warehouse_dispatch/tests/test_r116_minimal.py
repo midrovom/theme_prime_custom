@@ -31,9 +31,9 @@ class Lines(list):
 
 class Minimal(unittest.TestCase):
     def test_capture_example_without_technical_factors(self):
-        self.assertEqual(logic.compact_quantity(17.6,F,'m2'),'17.6 m² · 9 cajas + 1.4 m² sueltos')
-        self.assertEqual(logic.compact_quantity(57.6,F,'m2'),'57.6 m² · 1 pallet')
-        self.assertEqual(logic.compact_quantity(179.28,(57.6,1.44,.36),'m2'),'179.28 m² · 3 pallets + 4 cajas + 2 placas')
+        self.assertEqual(logic.compact_quantity(17.6,F,'m2'),'17.6 m² = 9 cajas + 1.4 m² sueltos')
+        self.assertEqual(logic.compact_quantity(57.6,F,'m2'),'57.6 m² = 1 pallet')
+        self.assertEqual(logic.compact_quantity(179.28,(57.6,1.44,.36),'m2'),'179.28 m² = 3 pallets + 4 cajas + 2 placas')
         self.assertEqual(logic.compact_quantity(0,F,'m2'),'0 m²')
         self.assertEqual(logic.compact_quantity(5.123456,(0,0,0),'m2'),'5.123456 m²')
 
@@ -48,8 +48,8 @@ class Minimal(unittest.TestCase):
         f=method('wizard/task_planning.py','AllocateTask','_pack_preview',
                  packaging=NS(preview=preview),compact_quantity=logic.compact_quantity,loose_needed=logic.loose_needed)
         w=wizard(10.8,mode='add',task_id=False,remaining=0,limit=17.6,allocated=0)
-        f([w]); self.assertEqual(w.pack_entry_text,'10.8 m² · 6 cajas')
-        self.assertEqual(w.pack_after_text,'6.8 m² · 3 cajas + 1.4 m² sueltos')
+        f([w]); self.assertEqual(w.pack_entry_text,'10.8 m² = 6 cajas')
+        self.assertEqual(w.pack_after_text,'6.8 m² = 3 cajas + 1.4 m² sueltos')
         w.pack_boxes=10;f([w]);self.assertIn('supera',w.pack_error);self.assertFalse(w.pack_after_text)
         w.pack_boxes=9;w.pack_extra=1.4;f([w]);self.assertEqual(w.pack_after_text,'0 m²')
         w.mode='plan';w.allocated=17.6;w.pack_boxes=2;f([w]);self.assertIn('asignadas',w.pack_error)

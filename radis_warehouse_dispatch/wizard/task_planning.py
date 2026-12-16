@@ -44,7 +44,7 @@ class AllocateTask(models.TransientModel):
             w.show_loose=loose_needed(cap,f,w.pack_extra)
             if w.mode=='schedule' or w.pack_error:
                 continue
-            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
+            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit, counts=(w.pack_pallets,w.pack_boxes,w.pack_plates,w.pack_extra) if w.quantity_mode == "packages" else None)
             if w.pack_total>cap:
                 w.pack_error=_('La cantidad supera el saldo disponible.')
             elif w.pack_total<0 or (w.mode!='plan' and not w.pack_total):
@@ -352,7 +352,7 @@ class SelectReleaseLine(models.TransientModel):
             l.packaging_out=l.after_summary=False
             try:
                 n=(l.quantity if l.requires_serial else packaging.calculate(l,l)) if l.include else 0
-                l.packaging_out=compact_quantity(n,f,l.unit)
+                l.packaging_out=compact_quantity(n,f,l.unit, counts=(l.pack_pallets,l.pack_boxes,l.pack_plates,l.pack_extra) if l.include and l.quantity_mode == "packages" and not l.requires_serial else None)
                 if l.include and not 0<n<=l.available:
                     raise UserError(_('Ingrese una cantidad positiva que no supere lo disponible.'))
                 l.after_summary=compact_quantity(round(l.available-n,6),f,l.unit)

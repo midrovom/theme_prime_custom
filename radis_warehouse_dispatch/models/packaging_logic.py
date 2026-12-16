@@ -116,27 +116,46 @@ def target_summary(quantity, factors, unit='unidad ERP'):
         return 'Cantidad o equivalencia inválida'
 
 
-def compact_breakdown(quantity, factors, unit='unidad'):
-    """Only meaningful quantities, without unused packaging or technical factors."""
+def _unit_label(unit, quantity, loose=False):
+    unit = 'm²' if unit in ('m2', 'm²') else (unit or 'unidad')
+    if unit == 'unidad':
+        return ('unidad suelta' if quantity == 1 else 'unidades sueltas') if loose else ('unidad' if quantity == 1 else 'unidades')
+    return unit + (' sueltos' if loose else '')
+
+
+def compact_breakdown(quantity, factors, unit='unidad', counts=None):
+    """Exact equivalent; use entered counts for the live input preview."""
     try:
-        p, b, l, loose = decompose(quantity, factors)
+        if counts is None:
+            p, b, l, loose = decompose(quantity, factors)
+        else:
+            if conversion(*counts, factors) != number(quantity):
+                raise ValueError('El desglose no coincide con el total.')
+            p, b, l, loose = map(number, counts)
     except ValueError:
         return ''
     if not any(factor(f) for f in factors):
         return ''
-    parts = [f'{count} {singular if count == 1 else plural}'
+    parts = [f'{display_number(count)} {singular if count == 1 else plural}'
              for count, singular, plural in ((p,'pallet','pallets'),(b,'caja','cajas'),(l,'placa','placas')) if count]
     if loose:
-        parts.append(f'{display_number(loose)} {unit} sueltos')
+        parts.append(f'{display_number(loose)} {_unit_label(unit, loose, True)}')
     return ' + '.join(parts)
 
 
-def compact_quantity(quantity, factors, unit='unidad'):
-    """Base amount followed by its exact physical breakdown, without trailing zeroes."""
+def compact_quantity(quantity, factors, unit='unidad', counts=None):
+    """The equals sign explicitly identifies a decomposition, never an addition."""
+    n = number(quantity)
     unit = 'm²' if unit == 'm2' else (unit or 'unidad')
-    total = f'{display_number(quantity)} {unit}'
-    detail = compact_breakdown(quantity, factors, unit)
-    return f'{total} · {detail}' if detail and any(factor(f) for f in factors) else total
+    total = f'{display_number(n)} {_unit_label(unit, n)}'
+    detail = compact_breakdown(n, factors, unit, counts)
+    return f'{total} = {detail}' if detail else total
+
+
+def quantity_display(quantity, factors, unit='unidad'):
+    """Structured, JSON-safe version for the visual picking map."""
+    total, _, distribution = compact_quantity(quantity, factors, unit).partition(' = ')
+    return {'total': total, 'distribution': distribution}
 
 
 def loose_needed(quantity, factors, extra=0):

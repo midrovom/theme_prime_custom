@@ -74,6 +74,6 @@ class PickUX(unittest.TestCase):
             self.assertIsNotNone(w.find(f'.//field[@name="{name}"]'))
         x=ET.parse(ROOT/'static/src/xml/visual.xml').find('.//t[@t-name="radis_warehouse_dispatch.VisualPick"]')
         self.assertIsNotNone(x.find('.//div[@class="radis_pick_layout"]'))
-        self.assertIsNotNone(x.find('.//div[@t-foreach="d.packaging_parts"]'))
+        self.assertIsNotNone(x.find('.//div[@t-foreach="d.quantity_metrics"]'))
         self.assertIsNotNone(x.find('.//button[@t-on-click="openOperation"]'))
         self.assertIn('position: sticky; bottom: 0',(ROOT/'static/src/scss/visual.scss').read_text())

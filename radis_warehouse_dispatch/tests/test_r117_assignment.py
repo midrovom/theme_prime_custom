@@ -108,9 +108,9 @@ class AssignmentDefaults(unittest.TestCase):
         vals=self.create([{'line_id':1,'mode':'add'}])[0]
         w=NS(**vals,unit='unidad',requires_serial=False,task_id=False,remaining=0,limit=17.6,allocated=22.4)
         compute=method('wizard/task_planning.py','AllocateTask','_pack_preview',packaging=NS(**ns),compact_quantity=logic.compact_quantity,loose_needed=logic.loose_needed)
-        compute([w]);self.assertEqual(w.pack_total,17.6);self.assertEqual(w.pack_after_text,'0 unidad')
+        compute([w]);self.assertEqual(w.pack_total,17.6);self.assertEqual(w.pack_after_text,'0 unidades')
         w.pack_boxes=8;compute([w]);self.assertEqual(w.pack_total,15.8);self.assertEqual(w.pack_extra,1.4)
-        self.assertEqual(w.pack_after_text,'1.8 unidad · 1 caja')
+        self.assertEqual(w.pack_after_text,'1.8 unidades = 1 caja')
         w.pack_extra=0;compute([w]);self.assertEqual(w.pack_total,14.4)
         w.pack_boxes=10;compute([w]);self.assertEqual(w.pack_total,18);self.assertIn('supera',w.pack_error)
         self.assertIn('18 unidad',w.pack_entry_text);self.assertFalse(w.pack_after_text)
@@ -121,10 +121,10 @@ class AssignmentDefaults(unittest.TestCase):
         compute=method('wizard/task_planning.py','SelectReleaseLine','_packaging_summary',
                        packaging=NS(**ns),compact_quantity=logic.compact_quantity,
                        compact_breakdown=logic.compact_breakdown,loose_needed=logic.loose_needed)
-        compute([row]);self.assertEqual(row.after_summary,'0 unidad')
+        compute([row]);self.assertEqual(row.after_summary,'0 unidades')
         row.pack_boxes=8;compute([row])
-        self.assertEqual(row.packaging_out,'15.8 unidad · 8 cajas + 1.4 unidad sueltos')
-        self.assertEqual(row.after_summary,'1.8 unidad · 1 caja')
+        self.assertEqual(row.packaging_out,'15.8 unidades = 8 cajas + 1.4 unidades sueltas')
+        self.assertEqual(row.after_summary,'1.8 unidades = 1 caja')
         row.pack_boxes=10;compute([row]);self.assertTrue(row.pack_error);self.assertFalse(row.after_summary)
 
     def test_explicit_zero_not_reinterpreted_as_full_balance(self):

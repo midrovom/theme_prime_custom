@@ -40,17 +40,29 @@ class OrderLinePackaging(models.Model):
     erp_pending_summary = fields.Char('Pendiente ERP',compute='_compute_packaging_display')
     free_plan_packaging = fields.Char('Por asignar', compute='_compute_packaging_display')
 
-    @api.depends('pending','planned','sku','unit','requires_serial','order_id.control_id','order_id.document_id','plan_balance_qty','pending_collection_qty','allocated','erp_pending_qty','erp_pending_known','erp_pending_stale')
+    packaging_snapshot = fields.Json(readonly=True, copy=False, groups="radis_warehouse_dispatch.group_supervisor")
+
+    prepared_summary = fields.Char('Preparado', compute='_compute_packaging_display')
+    confirmed_summary = fields.Char('Despachado (este plan)', compute='_compute_packaging_display')
+    reserved_summary = fields.Char('En salidas sin confirmar', compute='_compute_packaging_display')
+    deferred_summary = fields.Char('Pendiente por faltante', compute='_compute_packaging_display')
+
+    @api.depends('packaging_snapshot','task_ids.picked','confirmed_output_qty','reserved_output_qty','deferred_collection_qty','pending','planned','sku','unit','requires_serial','order_id.control_id','order_id.document_id','plan_balance_qty','pending_collection_qty','allocated','erp_pending_qty','erp_pending_known','erp_pending_stale')
     def _compute_packaging_display(self):
         for line in self:
             line.pending_packaging = line.planned_packaging = False
             line.planned_summary = line.plan_balance_packaging = line.pending_collection_packaging = line.free_plan_packaging = line.erp_pending_summary = False
+            line.prepared_summary = line.confirmed_summary = line.reserved_summary = line.deferred_summary = False
             if not line.order_id:
                 continue
-            f = line._packaging_factors() if not line.requires_serial else (0,0,0)
+            f = line._display_packaging_factors()
             unit = 'm²' if line.unit == 'm2' else (line.unit or 'unidad ERP')
             line.pending_packaging = compact_breakdown(line.pending,f,unit)
             line.planned_packaging = compact_breakdown(line.planned,f,unit)
+            line.prepared_summary = compact_quantity(round(sum(line.task_ids.mapped('picked')),6),f,unit)
+            line.confirmed_summary = compact_quantity(line.confirmed_output_qty,f,unit)
+            line.reserved_summary = compact_quantity(line.reserved_output_qty,f,unit)
+            line.deferred_summary = compact_quantity(line.deferred_collection_qty,f,unit)
             line.planned_summary = compact_quantity(line.planned,f,unit)
             line.plan_balance_packaging = compact_quantity(line.plan_balance_qty,f,unit)
             line.pending_collection_packaging = compact_quantity(line.pending_collection_qty,f,unit)
@@ -59,7 +71,32 @@ class OrderLinePackaging(models.Model):
             if line.erp_pending_stale:
                 line.erp_pending_summary += ' · '+_('Sincronizar ERP')
 
-    def _packaging_factors(self):
+    @api.model_create_multi
+    def create(self, vals_list):
+        lines = super().create(vals_list)
+        lines._store_packaging_snapshot()
+        return lines
+
+    def _store_packaging_snapshot(self):
+        # Only a trusted exact ERP row can seed the historical display.
+        for line in self.sudo():
+            f = line._packaging_factors()
+            if any(f):
+                line.write({'packaging_snapshot': list(f)})
+
+    def _display_packaging_factors(self):
+        self.ensure_one()
+        if self.requires_serial:
+            return (0,0,0)
+        f = self._packaging_factors(missing=None)
+        if f is not None:
+            return f
+        stored = self.sudo().packaging_snapshot
+        if isinstance(stored, list) and len(stored) == 3:
+            return tuple(float(factor(x)) for x in stored)
+        return (0,0,0)
+
+    def _packaging_factors(self, missing=(0.0,0.0,0.0)):
         """Private: caller must check access on the line or its assigned task first."""
         self.ensure_one()
         line = self.sudo()
@@ -75,7 +112,7 @@ class OrderLinePackaging(models.Model):
         rows = [r for r in doc.line_ids.mapped('source_data') if isinstance(r,dict)
                 and r.get('linea_id') == line.line_key and r.get('sku') == line.sku]
         if len(rows) != 1:
-            return (0.0,0.0,0.0)
+            return missing
         data = rows[0]
         pallet = factor(data.get('factor_pallet'))
         box = factor(data.get('factor_caja'))
@@ -104,7 +141,9 @@ class PendingLinePackaging(models.Model):
     sold_summary = fields.Char('Total documento',compute='_compute_pending_packaging')
     pending_summary = fields.Char('Pendiente',compute='_compute_pending_packaging')
 
-    @api.depends('pending','sold','unit','sku','serial_status','source_data')
+    sent_summary = fields.Char('Despachado ERP', compute='_compute_pending_packaging')
+
+    @api.depends('sent','pending','sold','unit','sku','serial_status','source_data')
     def _compute_pending_packaging(self):
         # Only expose the decomposition of the authorized line, never the restricted JSON.
         for line in self:
@@ -112,6 +151,7 @@ class PendingLinePackaging(models.Model):
             base_unit=(line.unit or 'unidad').strip().lower()
             line.sold_summary=compact_quantity(line.sold,(0,0,0),base_unit)
             line.pending_summary=compact_quantity(line.pending,(0,0,0),base_unit)
+            line.sent_summary=compact_quantity(line.sent,(0,0,0),base_unit)
             if line.serial_status != 'no' or not line.document_ref:
                 continue
             data = line.sudo().source_data or {}
@@ -133,6 +173,7 @@ class PendingLinePackaging(models.Model):
             line.sold_packaging = compact_breakdown(line.sold,(p,b,l),unit)
             line.sold_summary=compact_quantity(line.sold,(p,b,l),unit)
             line.pending_summary=compact_quantity(line.pending,(p,b,l),unit)
+            line.sent_summary=compact_quantity(line.sent,(p,b,l),unit)
 
 
 class DispatchLinePackaging(models.Model):
@@ -141,17 +182,38 @@ class DispatchLinePackaging(models.Model):
     outgoing_packaging = fields.Char('Embalajes de esta salida', compute='_compute_outgoing_packaging')
     outgoing_summary = fields.Char('En esta salida',compute='_compute_outgoing_packaging')
 
-    @api.depends('picked','sku','line_key','requires_serial','unit','dispatch_id.pick_order_id')
+    sold_summary = fields.Char('Total documento',compute='_compute_outgoing_packaging')
+    sent_summary = fields.Char('Despachado ERP (registro)',compute='_compute_outgoing_packaging')
+    pending_summary = fields.Char('Pendiente ERP (registro)',compute='_compute_outgoing_packaging')
+
+    @api.depends('sold','sent','pending','picked','sku','line_key','requires_serial','unit','dispatch_id.pick_order_id')
     def _compute_outgoing_packaging(self):
         for line in self:
-            line.outgoing_packaging = False
-            line.outgoing_summary=compact_quantity(line.picked,(0,0,0),line.unit)
-            if line.requires_serial or not line.picked:
-                continue
-            # Read only the exact related order's SKU. No cross-company/catalog guessing.
-            order = line.sudo().dispatch_id.pick_order_id
-            matches = order.line_ids.filtered(lambda r: r.line_key == line.line_key and r.sku == line.sku and r.unit == line.unit)
-            if len(matches) == 1:
-                f=matches._packaging_factors()
-                line.outgoing_packaging = compact_breakdown(line.picked,f,'m²' if line.unit=='m2' else (line.unit or 'unidad'))
-                line.outgoing_summary=compact_quantity(line.picked,f,line.unit)
+            f = (0,0,0)
+            if not line.requires_serial:
+                # Exact related order line, never an unrelated SKU.
+                order = line.sudo().dispatch_id.pick_order_id
+                matches = order.line_ids.filtered(lambda r: r.line_key == line.line_key and r.sku == line.sku and r.unit == line.unit)
+                if len(matches) == 1:
+                    f = matches._display_packaging_factors()
+                elif not order:
+                    # Legacy direct dispatch: look up the exact authorized document only.
+                    d = line.sudo().dispatch_id
+                    doc = self.env['radis.dispatch.pending.document'].sudo().search([
+                        ('company_id','=',d.company_id.id),('control_id','=',d.control_id.id),
+                        ('document_type','=','FA'),('document_id','=',d.document_id),
+                        ('company_code','=',(d.company_id.company_registry or '').strip())],limit=1)
+                    rows = [r for r in doc.line_ids.mapped('source_data') if isinstance(r,dict)
+                            and r.get('linea_id') == line.line_key and r.get('sku') == line.sku]
+                    if len(rows) == 1:
+                        f = tuple(factor(rows[0].get(k)) for k in ('factor_pallet','factor_caja','factor_placa'))
+                        if not f[2]:
+                            conf = self.env['radis.dispatch.plate.factor'].sudo().search([
+                                ('company_id','=',d.company_id.id),('sku','=',line.sku)],limit=1)
+                            if conf and (line.unit == 'm2' or conf.other_unit_confirmed):
+                                f = (*f[:2],factor(conf.plate_factor))
+            line.outgoing_packaging = compact_breakdown(line.picked,f,line.unit)
+            line.outgoing_summary = compact_quantity(line.picked,f,line.unit)
+            line.sold_summary = compact_quantity(line.sold,f,line.unit)
+            line.sent_summary = compact_quantity(line.sent,f,line.unit)
+            line.pending_summary = compact_quantity(line.pending,f,line.unit)

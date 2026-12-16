@@ -23,6 +23,9 @@ class PendingPlan(models.TransientModel):
 class LegacyPickGuard(models.TransientModel):
     _inherit='radis.dispatch.pick.wizard'
 
+    pending_summary = fields.Char(related='line_id.pending_summary',compute_sudo=False)
+    prepared_summary = fields.Char(related='line_id.outgoing_summary',compute_sudo=False)
+
     def _line(self):
         self.ensure_one(); self.check_access('read'); self.line_id.check_access('read')
         self.line_id.dispatch_id._no_direct_picking()
@@ -65,6 +68,7 @@ class PickOperation(models.TransientModel):
     pack_entry_text=fields.Char('A registrar',compute='_pack_preview')
     pack_after_text=fields.Char('Queda pendiente',compute='_pack_preview')
     total_summary=fields.Char('Total de la tarea',compute='_pack_preview')
+    prepared_summary=fields.Char('Ya preparado',compute='_pack_preview')
     show_loose=fields.Boolean(compute='_pack_preview')
     pack_after=fields.Float('Saldo después de registrar',compute='_pack_preview',digits=(18,6))
 
@@ -76,12 +80,13 @@ class PickOperation(models.TransientModel):
             cap=round(w.picked-w.consolidated,6) if w.mode in ('correct','consolidate') else w.remaining
             w.pack_target=compact_quantity(cap,f,w.unit)
             w.total_summary=compact_quantity(w.task_id.assigned,f,w.unit)
+            w.prepared_summary=compact_quantity(w.picked,f,w.unit)
             w.pack_entry_text=w.pack_after_text=False
             w.show_loose=loose_needed(cap,f,w.pack_extra)
             w.pack_after=round(cap-w.pack_total,6)
             if w.mode in ('shortage','defer') or (w.requires_serial and w.mode!='transfer') or w.pack_error:
                 continue
-            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit)
+            w.pack_entry_text=compact_quantity(w.pack_total,f,w.unit, counts=(w.pack_pallets,w.pack_boxes,w.pack_plates,w.pack_extra) if w.quantity_mode == "packages" else None)
             if w.pack_total>cap:
                 w.pack_error=_('La cantidad supera lo pendiente.')
             elif w.pack_total<=0:

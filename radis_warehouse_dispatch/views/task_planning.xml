@@ -5,9 +5,9 @@
  <field name="limit" invisible="1"/><field name="quantity_mode" invisible="1"/><field name="requires_serial" invisible="1"/><field name="unit" invisible="1"/><field name="pack_pallet_factor" invisible="1"/><field name="pack_box_factor" invisible="1"/><field name="pack_plate_factor" invisible="1"/><field name="pack_total" invisible="1"/><field name="show_loose" invisible="1"/><field name="line_id" invisible="1"/><field name="task_id" invisible="1"/><field name="allowed_sector_ids" invisible="1"/><field name="allowed_user_ids" invisible="1"/>
  <div class="radis_min_product"><field name="product_id" readonly="1" nolabel="1" options="{'no_open':True}"/></div>
  <div class="radis_min_summary">
- <div class="radis_min_metric" invisible="mode == 'plan'"><span>Total a preparar</span><field name="total_summary" nolabel="1" readonly="1"/></div>
- <div class="radis_min_metric" invisible="mode == 'plan' or task_id"><span>Disponible para asignar</span><field name="packaging_available" nolabel="1" readonly="1"/></div>
- <div class="radis_min_metric" invisible="mode != 'plan' and not task_id"><span>Total pendiente</span><field name="packaging_available" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="mode == 'plan'"><span>Total a preparar</span><field name="total_summary" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div>
+ <div class="radis_min_metric" invisible="mode == 'plan' or task_id"><span>Disponible para asignar</span><field name="packaging_available" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div>
+ <div class="radis_min_metric" invisible="mode != 'plan' and not task_id"><span>Total pendiente</span><field name="packaging_available" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div>
  </div>
  <group invisible="not task_id and quantity_mode == 'packages'"><field name="mode" invisible="not task_id" string="Acción"/>
  <field name="quantity" invisible="mode == 'schedule' or quantity_mode == 'packages'" string="Cantidad" class="radis_pick_input" options="{'format': False}"/></group>
@@ -18,7 +18,7 @@
  <div class="radis_min_input" invisible="not show_loose"><label for="pack_extra" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001, 'format': False}"/></div>
  </div>
  <div class="radis_min_result" invisible="mode == 'schedule'">
- <div class="radis_min_metric" invisible="not pack_entry_text"><span>A preparar</span><field name="pack_entry_text" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="not pack_after_text"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not pack_entry_text"><span>A preparar</span><field name="pack_entry_text" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div><div class="radis_min_metric" invisible="not pack_after_text"><span>Queda pendiente</span><field name="pack_after_text" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div>
  <field name="pack_error" nolabel="1" class="text-danger" invisible="not pack_error"/>
  </div>
  <div class="radis_assign_panel" invisible="mode == 'plan'">
@@ -52,7 +52,7 @@
  </record>
  <record id="view_pick_task_schedule_wizard" model="ir.ui.view"><field name="name">radis.pick.task.schedule.form</field><field name="model">radis.pick.task.schedule</field><field name="arch" type="xml"><form string="Programar tareas seleccionadas"><group><field name="task_ids" widget="many2many_tags"/><field name="task_date"/><field name="task_priority"/></group><p>Las fechas de salida permanecen intactas. No se modifican cantidades ni responsables.</p><footer><button name="action_apply" type="object" string="Guardar" class="oe_highlight"/><button special="cancel" string="Cancelar"/></footer></form></field></record>
  <record id="action_schedule_tasks_selected" model="ir.actions.server"><field name="name">Programar tareas seleccionadas</field><field name="model_id" ref="model_radis_pick_task"/><field name="binding_model_id" ref="model_radis_pick_task"/><field name="binding_view_types">list</field><field name="state">code</field><field name="code">action = records.action_schedule_tasks()</field><field name="groups_id" eval="[(4,ref('group_supervisor'))]"/></record>
- <record id="view_pick_task_schedule_calendar" model="ir.ui.view"><field name="name">radis.pick.task.schedule.calendar</field><field name="model">radis.pick.task</field><field name="arch" type="xml"><calendar string="Agenda de tareas" date_start="scheduled_start" color="user_id" mode="week" create="0" edit="0" delete="0" quick_create="0"><field name="task_label"/><field name="document_number"/><field name="product_id"/><field name="control_id"/><field name="sector_id"/><field name="user_id"/><field name="priority"/><field name="remaining"/><field name="state"/></calendar></field></record>
+ <record id="view_pick_task_schedule_calendar" model="ir.ui.view"><field name="name">radis.pick.task.schedule.calendar</field><field name="model">radis.pick.task</field><field name="arch" type="xml"><calendar string="Agenda de tareas" date_start="scheduled_start" color="user_id" mode="week" create="0" edit="0" delete="0" quick_create="0"><field name="task_label"/><field name="document_number"/><field name="product_id"/><field name="control_id"/><field name="sector_id"/><field name="user_id"/><field name="priority"/><field name="remaining_summary"/><field name="state"/></calendar></field></record>
  <record id="action_pick_task_calendar" model="ir.actions.act_window"><field name="name">Agenda de tareas por responsable</field><field name="res_model">radis.pick.task</field><field name="view_mode">calendar,kanban,list,form</field><field name="view_id" ref="view_pick_task_schedule_calendar"/><field name="domain">[('order_state','in',['draft','active']),('remaining','&gt;',0),('scheduled_start','!=',False)]</field></record>
  <menuitem id="menu_pick_task_calendar" name="Agenda de tareas por responsable" parent="menu_agendas" action="action_pick_task_calendar" sequence="20" groups="group_supervisor"/>
  <record id="action_my_pending_server" model="ir.actions.server"><field name="name">Mis pendientes de preparación</field><field name="model_id" ref="model_radis_pick_task"/><field name="state">code</field><field name="code">action = model.action_my_pending()</field><field name="groups_id" eval="[(4,ref('group_operator'))]"/></record>
@@ -60,17 +60,17 @@
  <record id="view_pick_release_select" model="ir.ui.view"><field name="name">radis.pick.release.select.form</field><field name="model">radis.pick.release.select</field><field name="arch" type="xml"><form string="Crear salida" class="radis_dispatch_mobile_form radis_tablet_flow radis_release_tablet">
  <group><field name="order_id"/></group>
  <field name="line_ids" mode="kanban,list">
- <list create="0" delete="0"><field name="include"/><field name="product_id"/><field name="total_summary"/><field name="packaging_out"/><field name="after_summary"/></list>
+ <list create="0" delete="0"><field name="include"/><field name="product_id"/><field name="total_summary" widget="radis_quantity_summary"/><field name="packaging_out" widget="radis_quantity_summary"/><field name="after_summary" widget="radis_quantity_summary"/></list>
  <kanban class="radis_dispatch_cards radis_embedded_cards" create="0" delete="0" records_draggable="0" can_open="1"><field name="include"/><templates><t t-name="card">
  <div class="radis_card_title"><field name="product_id"/></div>
  <div class="radis_card_meta"><field name="sku"/></div>
- <div class="radis_card_meta"><field name="user_id"/> · <field name="scheduled_start"/></div><div class="radis_min_summary"><div class="radis_min_metric"><span>Disponible</span><field name="total_summary" nolabel="1" readonly="1"/></div><div class="radis_min_metric"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1"/></div><div class="radis_min_metric"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1"/></div></div>
+ <div class="radis_card_meta"><field name="user_id"/> · <field name="scheduled_start"/></div><div class="radis_min_summary"><div class="radis_min_metric"><span>Disponible</span><field name="total_summary" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div><div class="radis_min_metric"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div><div class="radis_min_metric"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div></div>
  <div t-if="record.pack_error.raw_value" class="text-danger"><field name="pack_error"/></div><div t-if="!record.include.raw_value" class="text-muted">No incluida</div><span class="btn btn-outline-primary radis_touch mt-2">Ajustar cantidad</span>
  </t></templates></kanban>
  <form string="Cantidad de esta salida" create="0" delete="0" class="radis_min_qty">
  <field name="requires_serial" invisible="1"/><field name="unit" invisible="1"/><field name="quantity_mode" invisible="1"/><field name="pack_pallet_factor" invisible="1"/><field name="pack_box_factor" invisible="1"/><field name="pack_plate_factor" invisible="1"/><field name="show_loose" invisible="1"/><field name="packaging_available" invisible="1"/>
  <div class="radis_min_product"><field name="product_id" readonly="1" nolabel="1"/></div>
- <div class="radis_min_summary"><div class="radis_min_metric"><span>Disponible</span><field name="total_summary" nolabel="1" readonly="1"/></div></div>
+ <div class="radis_min_summary"><div class="radis_min_metric"><span>Disponible</span><field name="total_summary" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div></div>
  <group><field name="include" string="Incluir en salida"/><field name="quantity" invisible="not requires_serial" readonly="not include or requires_serial" string="Enviar ahora"/></group>
  <div class="radis_min_inputs" invisible="not include or requires_serial">
  <div class="radis_min_input" invisible="pack_pallet_factor &lt;= 0"><label for="pack_pallets" string="Pallets"/><field name="pack_pallets" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 1, 'format': False}" digits="[18, 0]"/></div>
@@ -79,7 +79,7 @@
  <div class="radis_min_input" invisible="not show_loose"><label for="pack_extra" string="Cantidad suelta"/><field name="pack_extra" nolabel="1" class="radis_pick_input" options="{'type': 'number', 'step': 0.000001, 'format': False}"/></div>
  </div>
  <div class="radis_min_result">
- <div class="radis_min_metric" invisible="not packaging_out"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1"/></div><div class="radis_min_metric" invisible="not after_summary"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1"/></div>
+ <div class="radis_min_metric" invisible="not packaging_out"><span>Enviar ahora</span><field name="packaging_out" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div><div class="radis_min_metric" invisible="not after_summary"><span>Queda pendiente</span><field name="after_summary" nolabel="1" readonly="1" widget="radis_quantity_summary"/></div>
  <field name="pack_error" invisible="not pack_error" nolabel="1" class="text-danger"/></div>
  </form></field>
  <footer><button name="action_apply" type="object" string="Generar salida" class="oe_highlight"/><button special="cancel" string="Cancelar"/></footer>
