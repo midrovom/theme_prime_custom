@@ -79,7 +79,7 @@ class TaskPlanning(models.Model):
         today=local_today()
         for t in self:
             day=t.scheduled_start
-            t.queue_label=('Aplazada' if t.deferred else 'Terminada' if t.remaining<=0 else 'Atrasada' if day and day<today else 'Futura · se puede adelantar' if day and day>today else 'Hoy')
+            t.queue_label=('Aplazada' if t.deferred else 'Terminada' if t.remaining<=0 else 'Atrasada' if day and day<today else 'Futura · se puede adelantar' if day and day>today else 'Hoy' if day else 'Sin fecha')
 
     # Kanban header object buttons pass a list of selected IDs, even if empty.
     # Model-level RPC calls from the visual picker and server menu omit it.

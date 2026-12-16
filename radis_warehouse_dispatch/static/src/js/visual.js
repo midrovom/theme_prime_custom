@@ -9,7 +9,16 @@ import { WarehouseDashboard } from '@radis_smart_warehouse/js/warehouse';
 patch(WarehouseDashboard.prototype, {
     setup() {
         super.setup(...arguments);
+        this._radisInitialOrganize = this.props.action?.context?.radis_organize === true;
         this.resp = useState({open:false, busy:false, selected:[], users:[], data:{sectors:{}, users:[]}, replace:false, reassign:false});
+    },
+    async refresh() {
+        await super.refresh(...arguments);
+        if (this._radisInitialOrganize) {
+            this._radisInitialOrganize = false;
+            // Never give a read-only warehouse user permission to organize.
+            if (this.state.operator) await this.setMode('assign');
+        }
     },
     async toggleResponsibilities() {
         this.resp.open = !this.resp.open;

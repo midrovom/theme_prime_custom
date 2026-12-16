@@ -252,7 +252,12 @@ class VisualTask(models.Model):
         unit_labels = dict(self._fields['unit']._description_selection(self.env))
         factors = self.order_line_id.sudo()._display_packaging_factors() if not self.requires_serial else (0,0,0)
         base_unit = 'm²' if self.unit == 'm2' else (self.unit or 'unidad')
-        return {'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
+        priorities = dict(self._fields['priority']._description_selection(self.env))
+        return {'priority': self.priority or '0', 'priority_label': priorities.get(self.priority or '0', _('Normal')),
+                'scheduled_start': self.scheduled_start.strftime('%d/%m/%Y') if self.scheduled_start else False,
+                'schedule_status': self.schedule_status, 'queue_label': self.queue_label,
+                'overdue_days': self.overdue_days, 'scheduled_future': self.schedule_status == 'future',
+                'task_id': self.id, 'sku': self.sku, 'product': self.product_id.display_name, 'product_id': self.product_id.id,
                 'document': self.document_number, 'warehouse': self.control_id.display_name,
                 'root': sector.physical_root_id.name if sector else self.control_id.physical_root_id.name,
                 'block': sector.parent_id.name if sector else '', 'sector': sector.name if sector else '',

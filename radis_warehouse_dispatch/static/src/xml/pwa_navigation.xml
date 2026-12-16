@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+ <t t-name="radis_warehouse_dispatch.BottomNavigation">
+  <t t-if="state.nav">
+   <div class="radis_pwa_navigation" t-on-keydown="onKeydown">
+    <div t-if="state.more" class="radis_pwa_scrim" t-on-click="closeMore"/>
+    <section t-if="state.more" id="radis_pwa_more" class="radis_pwa_more" aria-label="Más opciones">
+     <header><h3>Más opciones</h3><button type="button" class="radis_pwa_close" aria-label="Cerrar" t-ref="closeButton" t-on-click="closeMore"><i class="fa fa-times" aria-hidden="true"/></button></header>
+     <div class="radis_pwa_more_content">
+      <t t-foreach="state.nav.sections" t-as="section" t-key="section.title">
+       <h4 t-esc="section.title"/>
+       <button t-foreach="section.items" t-as="item" t-key="item.id" type="button" class="radis_pwa_more_item" t-att-disabled="state.busy" t-on-click="() => this.openMenu(item, 'more')">
+        <span t-esc="item.name"/><i class="fa fa-angle-right" aria-hidden="true"/>
+       </button>
+      </t>
+      <p t-if="!state.nav.sections.length" class="text-muted">No hay otras opciones disponibles.</p>
+     </div>
+    </section>
+    <nav class="radis_pwa_bar" aria-label="Navegación de bodega">
+     <button type="button" t-att-class="'radis_pwa_tab '+(state.active === 'organize' and !state.more ? 'is-active' : '')" t-att-aria-current="state.active === 'organize' and !state.more ? 'page' : undefined" t-att-disabled="state.busy" t-on-click="() => this.openMenu(state.nav.organize, 'organize')">
+      <i class="fa fa-th-large" aria-hidden="true"/><span t-esc="state.nav.organizeLabel"/>
+     </button>
+     <button type="button" t-att-class="'radis_pwa_tab '+(state.active === 'dispatch' and !state.more ? 'is-active' : '')" t-att-aria-current="state.active === 'dispatch' and !state.more ? 'page' : undefined" t-att-disabled="state.busy" t-on-click="() => this.openMenu(state.nav.dispatch, 'dispatch')">
+      <i class="fa fa-truck" aria-hidden="true"/><span>Despachos</span>
+     </button>
+     <button type="button" t-att-class="'radis_pwa_tab '+(state.more or state.active === 'more' ? 'is-active' : '')" t-att-aria-expanded="state.more ? 'true' : 'false'" aria-controls="radis_pwa_more" t-att-disabled="state.busy" t-ref="moreButton" t-on-click="toggleMore">
+      <i class="fa fa-ellipsis-h" aria-hidden="true"/><span>Más</span>
+     </button>
+    </nav>
+   </div>
+  </t>
+ </t>
+</templates>

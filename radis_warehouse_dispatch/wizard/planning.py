@@ -52,6 +52,8 @@ class PickOperation(models.TransientModel):
     unit=fields.Selection(related='task_id.unit',compute_sudo=False)
     requires_serial=fields.Boolean(related='task_id.requires_serial',compute_sudo=False)
     remaining=fields.Float(related='task_id.remaining',compute_sudo=False)
+    priority=fields.Selection(related='task_id.priority',compute_sudo=False,readonly=True)
+    scheduled_start=fields.Date(related='task_id.scheduled_start',compute_sudo=False,readonly=True)
     picked=fields.Float(related='task_id.picked',compute_sudo=False)
     consolidated=fields.Float(related='task_id.consolidated',compute_sudo=False)
     location_ids=fields.Many2many(related='task_id.location_ids',compute_sudo=False)
