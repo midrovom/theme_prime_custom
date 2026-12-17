@@ -137,7 +137,8 @@ class DispatchProcessing(models.Model):
         guide=snapshot['establecimiento']+'-'+snapshot['punto_emision']+'-'+seq
         payload=dict(self.payload)
         payload['guia_remision']=dict(payload['guia_remision'],secuencial=seq,numero=guide,clave_acceso=key,codigo_numerico=code,tipo_emision='1',reserva=reservation)
-        self.write({'guide_number':guide,'access_key':key,'reservation':reservation,'payload':payload,'state':'reserved','last_error':False,'retry_at':False})
+        print_data = self.sudo()._guide_print_snapshot(payload)
+        self.write({'guide_number':guide,'access_key':key,'guide_print_data':print_data,'reservation':reservation,'payload':payload,'state':'reserved','last_error':False,'retry_at':False})
         self._event('Secuencial reservado en ERP: '+guide)
 
     def _accept_result(self,response):

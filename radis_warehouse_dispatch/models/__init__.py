@@ -26,3 +26,4 @@ from . import desk
 from . import locality
 
 from . import numbered_guide
+from . import guide_copy

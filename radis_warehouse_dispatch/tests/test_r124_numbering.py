@@ -248,6 +248,7 @@ class TestWorkflow(unittest.TestCase):
         for i in range(1,count+1):
             d=Record(id=i, company_id=COMPANY, control_id=NS(id=2,code='CDT'), document_id=str(40000+i),
                      numbered_in_odoo=False, last_error=False, guide_number=False, access_key=False,
+                     _guide_print_snapshot=Mock(return_value={'rows':[]}),
                      batch_id=False, _guard=Mock(), env=self.env, uid='id-%d'%i, name='D%s'%i, customer_name='Cliente',
                      customer_id_number='0900000000', invoice_number='F%d'%i, invoice_date=DATE,
                      invoice_key='1'*49, destination='Guayaquil', owner_id=NS(login='usuario'),

@@ -121,7 +121,8 @@ class NumberedDispatch(models.Model):
                        productos=[{k:v for k,v in line.items() if k!='requiere_serie'}
                                   for line in self._picks() if line['cantidad']], guia_remision=guide)
         # Keep 'ready' so partial-output balances and serial holds stay in force.
-        self.sudo().write({'numbered_in_odoo':True, 'numbering_sequence':n,
+        print_data = self.sudo()._guide_print_snapshot(payload)
+        self.sudo().write({'numbered_in_odoo':True, 'numbering_sequence':n, 'guide_print_data':print_data,
             'numbering_series':guide_numbers.series_key(loc), 'guide_number':name, 'access_key':key,
             'batch_id':batch.id, 'payload':payload, 'retry_at':False, 'last_error':False})
         self._event(_('Guía %s generada en Odoo. Último ERP %s. Pendiente de envío.') %

@@ -1,3 +1,7 @@
+# R1.26 · Impresión de guías de remisión
+
+Consulte [cómo actualizar, reimprimir y leer el desglose por producto](R1_26_IMPRESION_GUIAS.md). Las guías existentes conservan su numeración.
+
 # R1.25 · Generación de guías por documento
 
 Consulte [el flujo y la actualización de R1.25](R1_25_GENERACION_POR_DOCUMENTO.md). Los documentos sin saldo se muestran al final y el resto del lote continúa.

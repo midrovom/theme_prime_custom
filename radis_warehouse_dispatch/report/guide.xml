@@ -1,22 +1,226 @@
 <odoo>
- <record id="action_guide" model="ir.actions.report"><field name="name">Guía de remisión - representación impresa</field><field name="model">radis.dispatch</field><field name="report_type">qweb-pdf</field><field name="report_name">radis_warehouse_dispatch.guide_document</field><field name="report_file">radis_warehouse_dispatch.guide_document</field><field name="print_report_name">'Guia-%s' % (object.guide_number or object.name)</field><field name="groups_id" eval="[(4,ref('group_operator'))]"/></record>
- <record id="action_manifest" model="ir.actions.report"><field name="name">Manifiesto de carga</field><field name="model">radis.dispatch.batch</field><field name="report_type">qweb-pdf</field><field name="report_name">radis_warehouse_dispatch.manifest_document</field><field name="report_file">radis_warehouse_dispatch.manifest_document</field><field name="groups_id" eval="[(4,ref('group_supervisor'))]"/></record>
+ <record id="paperformat_dispatch_a4" model="report.paperformat">
+  <field name="name">RADIS · Guía A4</field>
+  <field name="format">A4</field>
+  <field name="orientation">Portrait</field>
+  <field name="margin_top">7</field>
+  <field name="margin_bottom">8</field>
+  <field name="margin_left">7</field>
+  <field name="margin_right">7</field>
+  <field name="header_line" eval="False"/>
+  <field name="header_spacing">0</field>
+  <field name="dpi">96</field>
+  <field name="disable_shrinking" eval="True"/>
+ </record>
+ <record id="action_guide" model="ir.actions.report"><field name="name">Guía de remisión - representación impresa</field><field name="model">radis.dispatch</field><field name="report_type">qweb-pdf</field><field name="paperformat_id" ref="paperformat_dispatch_a4"/><field name="report_name">radis_warehouse_dispatch.guide_document</field><field name="report_file">radis_warehouse_dispatch.guide_document</field><field name="print_report_name">'Guia-%s' % (object.guide_number or object.name)</field><field name="groups_id" eval="[(4,ref('group_operator'))]"/></record>
+ <record id="action_manifest" model="ir.actions.report"><field name="name">Manifiesto de carga</field><field name="model">radis.dispatch.batch</field><field name="report_type">qweb-pdf</field><field name="paperformat_id" ref="paperformat_dispatch_a4"/><field name="report_name">radis_warehouse_dispatch.manifest_document</field><field name="report_file">radis_warehouse_dispatch.manifest_document</field><field name="groups_id" eval="[(4,ref('group_supervisor'))]"/></record>
  <record id="action_numbered_guide" model="ir.actions.report">
   <field name="name">Guía local pendiente de registro</field>
   <field name="model">radis.dispatch</field>
-  <field name="report_type">qweb-pdf</field>
+  <field name="report_type">qweb-pdf</field><field name="paperformat_id" ref="paperformat_dispatch_a4"/>
   <field name="report_name">radis_warehouse_dispatch.numbered_guide_document</field>
   <field name="report_file">radis_warehouse_dispatch.numbered_guide_document</field>
   <field name="print_report_name">'Guia-local-%s' % object.guide_number</field>
   <field name="groups_id" eval="[(4,ref('group_supervisor'))]"/>
  </record>
  <template id="numbered_guide_document"><t t-call="radis_warehouse_dispatch.guide_document"/></template>
- <template id="guide_document"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="g" t-value="guides[o.id]"/><t t-set="loc" t-value="g['localidad']"/><div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id" t-att-data-oe-lang="o.env.lang"><div class="page" style="font-size:12px; color:#222;">
- <div class="row mb-3"><div class="col-6"><h3 t-out="loc['razon_social']"/><div>RUC: <span t-out="loc['ruc']"/></div><div>Localidad: <span t-out="loc['nombre']"/></div><div>Dirección establecimiento: <span t-out="loc['direccion']"/></div></div><div class="col-6" style="border:1px solid #777;padding:12px;"><h3>GUÍA DE REMISIÓN</h3><h4 t-field="o.guide_number"/><div>Emisión: <span t-out="g['fecha_emision']"/></div><div>Ambiente: <span t-out="'PRODUCCIÓN' if loc['ambiente']=='2' else 'PRUEBAS'"/></div><div>Emisión: NORMAL</div><div t-if="o.state != 'confirmed'"><strong>Generada en Odoo · Pendiente de registro ERP</strong></div><div t-else="">Estado electrónico: <span t-field="o.electronic_state"/></div><div t-if="o.electronic_state=='authorized'">Autorización: <span t-field="o.authorized_at"/></div></div></div>
- <div t-if="o.electronic_state!='authorized'" style="background:#eee;border:1px solid #aaa;padding:8px;text-align:center;font-weight:bold;">REPRESENTACIÓN PRELIMINAR — NO CONSTA AUTORIZACIÓN VIGENTE DEL SRI</div>
- <div style="text-align:center;margin:12px 0;border:1px solid #aaa;padding:8px;"><strong>CLAVE DE ACCESO</strong><br/><img t-att-src="'/report/barcode/?barcode_type=Code128&amp;value=%s&amp;width=900&amp;height=100' % o.access_key" style="width:95%;height:55px;"/><br/><span t-field="o.access_key" style="font-family:monospace;font-size:12px;"/></div>
- <table class="table table-sm table-bordered"><tbody><tr><th>Transportista</th><td t-out="g['transportista']['nombre']"/><th>Identificación</th><td t-out="g['transportista']['identificacion']"/></tr><tr><th>Chofer</th><td t-out="g['chofer']['nombre']"/><th>Identificación</th><td t-out="g['chofer']['identificacion']"/></tr><tr><th>Placa</th><td t-out="g['vehiculo']['placa']"/><th>Motivo</th><td t-out="g['motivo']"/></tr><tr><th>Inicio</th><td t-out="g['fecha_inicio']"/><th>Fin</th><td t-out="g['fecha_fin']"/></tr><tr><th>Origen</th><td colspan="3" t-out="g['direccion_origen']"/></tr><tr><th>Destino</th><td colspan="3" t-out="g['direccion_destino']"/></tr><tr><th>Ruta</th><td colspan="3" t-out="g['ruta']"/></tr><tr><th>Destinatario</th><td t-out="g['destinatario']['nombre']"/><th>Identificación</th><td t-out="g['destinatario']['identificacion']"/></tr><tr><th>Factura sustento</th><td t-out="g['documento_sustento']['numero']"/><th>Fecha factura</th><td t-out="g['documento_sustento']['fecha']"/></tr><tr><th>Clave factura</th><td colspan="3" style="word-break:break-all" t-out="g['documento_sustento']['clave_acceso']"/></tr></tbody></table>
- <table class="table table-sm table-bordered"><thead><tr style="background:#eee;"><th>SKU</th><th>Descripción</th><th>Unidad</th><th class="text-end">Cantidad</th></tr></thead><tbody><tr t-foreach="o.line_ids.filtered(lambda l:l.picked &gt; 0)" t-as="l"><td t-field="l.sku"/><td t-field="l.description"/><td t-field="l.unit"/><td class="text-end" t-field="l.picked"/></tr><tr><td colspan="2"><strong>Total por unidad</strong></td><td colspan="2" t-field="o.picked_summary"/></tr></tbody></table><div class="text-muted">Despacho RADIS: <span t-field="o.name"/><t t-if="o.erp_dispatch_id"> | Registro ERP: <span t-field="o.erp_dispatch_id"/></t><t t-else=""> | Copia local de control</t></div>
- </div></div></t></t></template>
- <template id="manifest_document"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="f" t-value="o.frozen"/><div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id"><div class="page"><h2>Manifiesto de carga</h2><h4 t-field="o.name"/><p>Transporte: <span t-out="f['transportista']['nombre']"/> | Chofer: <span t-out="f['chofer']['nombre']"/> | Placa: <span t-out="f['vehiculo']['placa']"/></p><p>Origen: <span t-field="o.origin"/> | Fecha: <span t-field="o.start_date"/></p><table class="table table-sm table-bordered" style="font-size:11px;"><thead><tr><th>Factura</th><th>Guía</th><th>Cliente</th><th>Destino</th><th>Cantidades por unidad</th></tr></thead><tbody><tr t-foreach="o.dispatch_ids.filtered(lambda d:d.state=='confirmed')" t-as="d"><td t-field="d.invoice_number"/><td t-field="d.guide_number"/><td t-field="d.customer_name"/><td t-field="d.destination"/><td t-field="d.picked_summary"/></tr></tbody></table><p>Confirmados: <span t-field="o.confirmed_count"/> de <span t-field="o.total_count"/></p><p style="margin-top:40px;">Recibido por: ____________________________</p><p class="text-muted">Documento operativo; no sustituye las guías de remisión.</p></div></div></t></t></template>
+ <template id="guide_document">
+  <t t-call="web.html_container">
+   <t t-foreach="docs" t-as="o">
+    <t t-set="p" t-value="copies[o.id]"/>
+    <t t-set="g" t-value="p['guide']"/>
+    <t t-set="loc" t-value="g['localidad']"/>
+    <t t-set="extra" t-value="p['extra']"/>
+    <t t-set="bill" t-value="g['documento_sustento']"/>
+    <div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id" t-att-data-oe-lang="o.env.lang">
+     <style type="text/css">
+      .rdg.page{margin:0;padding:0;min-height:0;color:#111;font:9pt/1.19 Arial,Liberation Sans,sans-serif}
+      .rdg table{border-collapse:collapse;table-layout:fixed;width:100%;margin:0;border:0;color:#111;font:inherit}
+      .rdg table td,.rdg table th{padding:0;border:0;vertical-align:top;word-wrap:break-word}
+      .rdg b,.rdg strong,.rdg th{font-weight:700}
+      .rdg tr,.rdg .frame,.rdg .receipt,.rdg .no-split{page-break-inside:avoid}
+      .rdg .frame{border:1px solid #111;border-radius:2.5mm;padding:1.1mm 2mm}
+      .rdg .space{margin-top:1.25mm}
+      .rdg .center{text-align:center}
+      .rdg .right{text-align:right}
+      .rdg .small{font-size:8pt}
+      .rdg .big{font-size:12pt;font-weight:bold}
+      .rdg .brand{height:22mm;line-height:22mm;margin-bottom:.7mm}
+      .rdg .brand img{vertical-align:middle;max-width:100%;max-height:22mm}
+      .rdg .brand .original{width:71mm;height:22mm}
+      .rdg .issuer div{padding-top:.35mm}
+      .rdg .ident{line-height:1.21}
+      .rdg .ident .number{font-weight:bold;font-size:11.5pt;letter-spacing:.25pt}
+      .rdg .ident .key{font:8.4pt Arial,Liberation Sans,sans-serif;white-space:nowrap}
+      .rdg .barcode{display:block;width:100%;height:13mm;margin:.5mm 0}
+      .rdg .status{border:1px solid #222;font-weight:bold;padding:.85mm 1.8mm;letter-spacing:.1pt;text-align:center}
+      .rdg .alert-local{background:#f2f2f2}
+      .rdg .info td{padding:.61mm .65mm}
+      .rdg .info td:first-child{padding-left:0}
+      .rdg .goods{border:1px solid #111;font-size:8.5pt}
+      .rdg .goods thead{display:table-header-group;border-bottom:1px solid #111}
+      .rdg .goods th,.rdg .goods td{border-right:1px solid #bbb;padding:.85mm 1mm;vertical-align:middle}
+      .rdg .goods th{background:#f2f2f2;text-align:center;font-size:8.25pt}
+      .rdg .goods tr+tr td{border-top:1px solid #ccc}
+      .rdg .goods td:last-child,.rdg .goods th:last-child{border-right:0}
+      .rdg .goods .sku{font-size:7.9pt}
+      .rdg .goods .sum td{border-top:1px solid #222;font-weight:bold}
+      .rdg .legend{font-size:7.8pt;margin-top:1mm}
+      .rdg table td.box{border:1px solid #111}
+      .rdg .written{padding:1.5mm 2mm;font-size:8.4pt}
+      .rdg .notes{min-height:23mm}
+      .rdg .extra{min-height:33.5mm}
+      .rdg .extra div{padding-bottom:.5mm}
+      .rdg .sign{border-top:1px solid #111;text-align:center}
+      .rdg .signature{border-top:1px solid #111;margin:9mm 4mm 0;padding-top:1mm;text-align:center;font-size:8pt}
+      .rdg .notehead{padding-bottom:1mm;margin-bottom:1mm;border-bottom:1px solid #999}
+      .rdg .write{border-bottom:1px solid #222;display:inline-block;vertical-align:baseline;height:3.4mm}
+      .rdg .accept{border:1px solid #111;margin:2mm 0 1mm;padding:1.7mm 2mm;font-size:9pt;line-height:1.26}
+      .rdg .when{margin:2mm 2mm}
+      .rdg .foot{border-top:1px solid #888;margin-top:2.5mm;padding-top:1mm;font-size:7.9pt}
+     </style>
+     <div t-foreach="p['pages']" t-as="sheet" class="page rdg"
+          t-att-style="'page-break-after:auto' if sheet['last'] else 'page-break-after:always'">
+      <table class="no-split table-borderless"><tbody><tr>
+       <td style="width:50%;padding-right:2.2mm">
+        <div class="brand" t-if="p['logo'] or o.company_id.logo">
+         <img t-if="p['logo']" class="original" t-att-src="p['logo']" alt="Civil Art Home Center"/>
+         <img t-if="not p['logo'] and o.company_id.logo" t-att-src="image_data_uri(o.company_id.logo)" alt="Logo de la empresa"/>
+        </div>
+        <div class="frame issuer">
+         <strong class="big" t-out="loc['razon_social']"/>
+         <div><b>Dirección</b> &#160; <span t-out="p['emitter_address']"/></div>
+         <div t-if="loc.get('direccion') and loc['direccion']!=p['emitter_address']"><b>Establecimiento</b> &#160; <span t-out="loc['direccion']"/></div>
+         <div t-if="p['emitter_phone'] or p['accounting']" class="small">
+          <t t-if="p['emitter_phone']"><b>Tel.</b> <span t-out="p['emitter_phone']"/> &#160; </t>
+          <t t-if="p['accounting']"><b>Obligado a llevar contabilidad</b> &#160; <span t-out="p['accounting']"/></t>
+         </div>
+         <div t-if="p['resolution']" class="center small"><b>Contribuyente especial según resolución</b><br/><span t-out="p['resolution']"/></div>
+        </div>
+       </td>
+       <td style="width:50%;vertical-align:bottom">
+        <div class="frame ident">
+         <div><b>R.U.C.</b> &#160; <span t-out="loc['ruc']"/></div>
+         <div class="big">GUÍA DE REMISIÓN</div>
+         <div class="number">N.º &#160; <span t-out="p['number']"/></div>
+         <div class="small" style="margin-top:.6mm"><b><t t-if="p['authorized']">NÚMERO DE AUTORIZACIÓN / </t>CLAVE DE ACCESO</b></div>
+         <img class="barcode" t-att-src="p['barcode']" alt="Código de barras de la clave de acceso"/>
+         <div class="key center" t-out="p['key']"/>
+         <table class="small table-borderless" style="margin-top:1mm"><tbody><tr>
+          <td><b>AMBIENTE</b> &#160; <span t-out="'PRODUCCIÓN' if loc['ambiente']=='2' else 'PRUEBAS'"/></td>
+          <td class="right"><b>EMISIÓN</b> &#160; NORMAL</td>
+         </tr></tbody></table>
+         <div t-if="p['issued_time']" class="small"><b>HORA DE EMISIÓN</b> &#160; <span t-out="p['issued_time']"/></div>
+        </div>
+       </td>
+      </tr></tbody></table>
+      <div t-att-class="'status space' if p['authorized'] else 'status space alert-local'">
+       <span t-out="p['status']"/>
+       <t t-if="p['authorized'] and p['authorization_date']"> &#160; · &#160; <span t-out="p['authorization_date']"/></t>
+      </div>
+      <div class="frame space">
+       <table class="info table-borderless"><tbody>
+        <tr>
+         <td style="width:25%"><b>Transportista</b></td><td style="width:35%"><span t-out="g['transportista']['nombre']"/></td>
+         <td style="width:22%"><b>Fecha de emisión</b></td><td style="width:18%"><span t-out="p['issue']"/></td>
+        </tr>
+        <tr>
+         <td><b>RUC / CI del transportista</b></td><td><span t-out="g['transportista']['identificacion']"/></td>
+         <td><b>Placa del vehículo</b></td><td><span t-out="g['vehiculo']['placa']"/></td>
+        </tr>
+        <tr>
+         <td><b>Chofer</b></td><td><span t-out="g['chofer']['nombre']"/></td>
+         <td><b>CI del chofer</b></td><td><span t-out="g['chofer']['identificacion']"/></td>
+        </tr>
+        <tr><td><b>Punto de partida</b></td><td colspan="3"><span t-out="g['direccion_origen']"/></td></tr>
+        <tr><td><b>Inicio del traslado</b></td><td><span t-out="p['start']"/></td><td><b>Fin del traslado</b></td><td><span t-out="p['end']"/></td></tr>
+       </tbody></table>
+      </div>
+      <div class="frame space">
+       <table class="info table-borderless"><tbody>
+        <tr>
+         <td style="width:25%"><b>Motivo del traslado</b></td><td style="width:28%"><span t-out="g['motivo']"/></td>
+         <td style="width:15%"><b>Factura</b></td><td style="width:32%"><span t-out="bill['numero']"/></td>
+        </tr>
+        <tr><td><b>Punto de llegada</b></td><td colspan="3"><span t-out="g['direccion_destino']"/></td></tr>
+        <tr><td><b>RUC / CI del destinatario</b></td><td><span t-out="g['destinatario']['identificacion']"/></td><td><b>Fecha factura</b></td><td><span t-out="p['invoice_date'] or '—'"/></td></tr>
+        <tr><td><b>Razón social del cliente</b></td><td colspan="3"><span t-out="g['destinatario']['nombre']"/></td></tr>
+        <tr t-if="g.get('ruta')"><td><b>Ruta</b></td><td colspan="3"><span t-out="g['ruta']"/></td></tr>
+        <tr t-if="bill.get('clave_acceso')" class="small"><td><b>Clave de la factura</b></td><td colspan="3"><span t-out="bill['clave_acceso']"/></td></tr>
+       </tbody></table>
+      </div>
+      <div class="space">
+       <table class="goods">
+        <thead><tr>
+         <th style="width:15%">Cód. principal</th><th style="width:14%">Cantidad</th>
+         <th style="width:35%">Descripción</th><th style="width:8.5%">Pallets</th>
+         <th style="width:7.5%">Cajas</th><th style="width:8%">Placas</th><th style="width:12%">Sueltos</th>
+        </tr></thead>
+        <tbody>
+         <tr t-foreach="sheet['rows']" t-as="r">
+          <td class="sku"><span t-out="r['sku']"/></td>
+          <td class="right"><b t-out="r['total']"/></td>
+          <td><span t-out="r['description']"/></td>
+          <td class="center"><span t-out="r['pallets']"/></td>
+          <td class="center"><span t-out="r['boxes']"/></td>
+          <td class="center"><span t-out="r['plates']"/></td>
+          <td class="right"><span t-out="r['loose']"/></td>
+         </tr>
+         <tr t-if="sheet['last']" class="sum"><td colspan="2" class="right">Total de la guía</td><td colspan="5"><span t-out="p['total']"/></td></tr>
+        </tbody>
+       </table>
+       <div class="legend">Los pallets, las cajas, las placas y los sueltos equivalen a la cantidad de cada fila. &#160; <b>—</b> Sin equivalencia disponible.</div>
+      </div>
+      <div t-if="sheet['last']" class="receipt">
+       <table class="table-borderless" style="margin-top:1.8mm"><tbody><tr>
+        <td style="width:49%" class="box">
+         <div class="extra written">
+          <div class="center"><b>Información adicional</b></div>
+          <div><b>Dir.</b> &#160; <span t-out="g['direccion_destino']"/></div>
+          <div t-if="extra['phone']"><b>Tel.</b> &#160; <span t-out="extra['phone']"/></div>
+          <div t-if="extra['email']"><b>Correo</b> &#160; <span t-out="extra['email']"/></div>
+          <div t-if="extra['condition']"><b>Condición de entrega</b> &#160; <span t-out="extra['condition']"/></div>
+          <div t-if="extra['seller']"><b>Vendedor</b> &#160; <span t-out="extra['seller']"/></div>
+          <div t-if="extra['comment']"><b>Comentario</b> &#160; <span t-out="extra['comment']"/></div>
+         </div>
+         <div class="sign">
+          <table class="table-borderless"><tbody><tr><td><div class="signature">Transportista</div></td><td><div class="signature">Despachado por</div></td></tr></tbody></table>
+          <div style="padding:1mm"><b>O/D &#160; <span t-out="extra['order'] or p['dispatch']"/></b></div>
+         </div>
+        </td>
+        <td style="width:2%"></td>
+        <td style="width:49%" class="box">
+         <div class="written notes">
+          <div class="notehead"><b>Observaciones</b> &#160; &#160; &#160; Peso &#160; <b t-out="p['weight']"/></div>
+          <span t-out="extra['observations']"/>
+         </div>
+         <table class="table-borderless" style="border-top:1px solid #111"><tbody><tr>
+          <td style="width:36%;padding:1.5mm;border-right:1px solid #111" class="small">
+           Elaborado por
+           <div class="signature" style="margin-top:18mm">Bodega</div>
+          </td>
+          <td style="width:64%;padding:1.5mm" class="small">Recibido por
+           <div style="margin-top:2.8mm">Nombre &#160; <span class="write" style="width:73%"></span></div>
+           <div style="margin-top:2mm">C.I. &#160; <span class="write" style="width:82%"></span></div>
+           <div class="signature" style="margin-top:5mm">Cliente</div>
+          </td>
+         </tr></tbody></table>
+        </td>
+       </tr></tbody></table>
+       <div class="accept">Con mi firma dejo constancia de la recepción de las cantidades detalladas en esta guía, con las novedades registradas en el espacio de observaciones.</div>
+       <div class="when">Recibí el material el &#160;<span class="write" style="width:11mm"></span>&#160; de &#160;<span class="write" style="width:32mm"></span>&#160; de &#160;<span class="write" style="width:17mm"></span> &#160; &#160; &#160; Cédula &#160;<span class="write" style="width:43mm"></span></div>
+       <div class="when">Lugar de recepción &#160;<span class="write" style="width:77%"></span></div>
+      </div>
+      <div class="foot">
+       <table class="table-borderless"><tbody><tr>
+        <td style="width:56%">Despacho &#160; <b t-out="p['dispatch']"/><t t-if="p['erp']"> &#160; · &#160; RADIS &#160; <span t-out="p['erp']"/></t></td>
+        <td class="right">Guía &#160; <span t-out="p['number']"/> &#160; · &#160; Hoja <span t-out="sheet['index']"/> de <span t-out="sheet['count']"/></td>
+       </tr></tbody></table>
+      </div>
+     </div>
+    </div>
+   </t>
+  </t>
+ </template>
+ <template id="manifest_document"><t t-call="web.html_container"><t t-foreach="docs" t-as="o"><t t-set="f" t-value="o.frozen"/><div class="article" t-att-data-oe-model="o._name" t-att-data-oe-id="o.id"><div class="page"><h2>Manifiesto de carga</h2><h4 t-field="o.name"/><p>Transporte: <span t-out="f['transportista']['nombre']"/> | Chofer: <span t-out="f['chofer']['nombre']"/> | Placa: <span t-out="f['vehiculo']['placa']"/></p><p>Origen: <span t-field="o.origin"/> | Fecha: <span t-field="o.start_date"/></p><table class="table table-sm table-bordered" style="font-size:11px;"><thead><tr><th>Factura</th><th>Guía</th><th>Cliente</th><th>Destino</th><th>Cantidades por unidad</th></tr></thead><tbody><tr t-foreach="o.dispatch_ids.filtered(lambda d:d.state=='confirmed')" t-as="d"><td><span t-field="d.invoice_number"/></td><td><span t-field="d.guide_number"/></td><td><span t-field="d.customer_name"/></td><td><span t-field="d.destination"/></td><td><span t-field="d.picked_summary"/></td></tr></tbody></table><p>Confirmados: <span t-field="o.confirmed_count"/> de <span t-field="o.total_count"/></p><p style="margin-top:40px;">Recibido por: ____________________________</p><p class="text-muted">Documento operativo de control de carga.</p></div></div></t></t></template>
 </odoo>
