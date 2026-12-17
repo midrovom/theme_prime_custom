@@ -99,7 +99,7 @@ class PreparationVisibilityTests(unittest.TestCase):
 class NavigationTests(unittest.TestCase):
     def test_manifest_assets_and_action(self):
         m=ast.literal_eval((ROOT/'__manifest__.py').read_text())
-        self.assertEqual(m['version'],'18.0.1.21.0')
+        self.assertEqual(m['version'],'18.0.1.22.0')
         self.assertIn('views/pwa_navigation.xml',m['data'])
         paths=['static/src/css/pwa_navigation.css','static/src/js/pwa_menu_logic.js',
                'static/src/js/pwa_navigation.js','static/src/xml/pwa_navigation.xml']

@@ -7,3 +7,5 @@ from . import dashboard
 from . import task_planning
 
 from . import quick_prepare
+
+from . import desk

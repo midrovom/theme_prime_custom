@@ -20,3 +20,5 @@ from . import packaging
 from . import quick_prepare
 
 from . import load_overview
+
+from . import desk

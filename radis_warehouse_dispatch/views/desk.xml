@@ -1,0 +1,165 @@
+<odoo>
+  <record id="view_pick_desk_search" model="ir.ui.view">
+    <field name="name">radis.pick.order.desk.search</field><field name="model">radis.pick.order</field>
+    <field name="arch" type="xml">
+      <search>
+        <field name="document_number"/><field name="customer"/><field name="control_id"/>
+        <filter name="attention" string="Por atender" domain="['|','|',('pending_consolidation_count','&gt;',0),('available_release_count','&gt;',0),('desk_ready_count','&gt;',0)]"/>
+        <separator/>
+        <filter name="to_verify" string="Por consolidar" domain="[('pending_consolidation_count','&gt;',0)]"/>
+        <filter name="to_release" string="Listo para salida" domain="[('available_release_count','&gt;',0)]"/>
+        <filter name="ready" string="Salidas por confirmar" domain="[('desk_ready_count','&gt;',0)]"/>
+        <separator/>
+        <filter name="by_control" string="Bodega" context="{'group_by':'control_id'}"/>
+      </search>
+    </field>
+  </record>
+  <record id="view_pick_desk_list" model="ir.ui.view">
+    <field name="name">radis.pick.order.desk.list</field><field name="model">radis.pick.order</field>
+    <field name="arch" type="xml">
+      <list create="0" edit="0" delete="0" default_order="preparation_priority desc, preparation_date_start asc, id asc" class="radis_dispatch_list">
+        <header>
+          <button name="action_desk_consolidate" string="Consolidar recogido" type="object" class="btn-primary"/>
+          <button name="action_desk_release" string="Crear salidas" type="object" class="btn-secondary"/>
+          <button name="action_desk_products" string="Ver productos" type="object"/>
+          <button name="action_desk_outputs" string="Ver salidas listas" type="object"/>
+        </header>
+        <field name="document_number"/><field name="customer"/><field name="control_id" optional="hide"/>
+        <field name="preparation_priority" widget="badge" decoration-danger="preparation_priority == '2'" decoration-warning="preparation_priority == '1'"/>
+        <field name="preparation_date_summary" string="Preparación"/>
+        <field name="desk_verify"/><field name="desk_ready"/><field name="desk_reserved"/>
+        <field name="desk_remaining"/><field name="desk_plan" optional="hide"/><field name="desk_erp" optional="hide"/>
+        <field name="desk_ready_count" column_invisible="1"/><field name="pending_consolidation_count" column_invisible="1"/><field name="available_release_count" column_invisible="1"/>
+        <field name="desk_warning" optional="hide"/>
+        <button name="action_desk_consolidate" type="object" icon="fa-check-square-o" title="Consolidar recogido" invisible="not pending_consolidation_count"/>
+        <button name="action_desk_release" type="object" icon="fa-truck" title="Crear salida" invisible="not available_release_count"/>
+        <button name="action_desk_products" type="object" icon="fa-list" title="Ver productos"/>
+        <button name="action_desk_outputs" type="object" icon="fa-arrow-right" title="Ver salidas listas" invisible="not desk_ready_count"/>
+      </list>
+    </field>
+  </record>
+  <record id="view_pick_desk_kanban" model="ir.ui.view">
+    <field name="name">radis.pick.order.desk.kanban</field><field name="model">radis.pick.order</field>
+    <field name="arch" type="xml">
+      <kanban default_order="preparation_priority desc, preparation_date_start asc, id asc" class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" group_create="0" group_edit="0" group_delete="0">
+        <field name="pending_consolidation_count"/><field name="available_release_count"/><field name="desk_ready_count"/><field name="desk_warning"/><field name="preparation_priority"/>
+        <templates><t t-name="card">
+          <div class="d-flex justify-content-between align-items-start gap-2"><strong class="radis_card_title"><field name="document_number"/></strong><field name="preparation_priority" widget="badge"/></div>
+          <div class="fw-semibold text-break"><field name="customer"/></div>
+          <div class="radis_card_meta"><field name="control_id"/> · <field name="preparation_date_summary"/></div>
+          <div class="radis_desk_metrics">
+            <div><span>Por consolidar</span><strong><field name="desk_verify"/></strong></div>
+            <div><span>Listo para generar salida</span><strong class="text-success"><field name="desk_ready"/></strong></div>
+            <div><span>En salidas sin confirmar</span><strong><field name="desk_reserved"/></strong></div>
+            <div><span>Por recoger (documento)</span><strong><field name="desk_remaining"/></strong></div>
+          </div>
+          <div t-if="record.desk_warning.raw_value" class="text-warning small mt-2"><field name="desk_warning"/> · Plan pendiente: <field name="desk_plan"/></div>
+          <div class="d-flex flex-wrap gap-2 mt-3 radis_desk_buttons">
+            <button name="action_desk_consolidate" type="object" class="btn btn-primary" t-if="record.pending_consolidation_count.raw_value">Consolidar</button>
+            <button name="action_desk_release" type="object" class="btn btn-primary" t-if="record.available_release_count.raw_value">Crear salida</button>
+            <button name="action_desk_outputs" type="object" class="btn btn-outline-primary" t-if="record.desk_ready_count.raw_value">Ver salidas</button>
+            <button name="action_desk_products" type="object" class="btn btn-secondary">Productos</button>
+          </div>
+        </t></templates>
+      </kanban>
+    </field>
+  </record>
+  <record id="action_pick_desk" model="ir.actions.act_window">
+    <field name="name">Mesa de despacho</field><field name="res_model">radis.pick.order</field><field name="view_mode">list,kanban,form</field>
+    <field name="search_view_id" ref="view_pick_desk_search"/>
+    <field name="domain">[('state','=','active')]</field>
+  </record>
+  <record id="action_pick_desk_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="1"/><field name="view_mode">list</field><field name="view_id" ref="view_pick_desk_list"/><field name="act_window_id" ref="action_pick_desk"/>
+  </record>
+  <record id="action_pick_desk_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="2"/><field name="view_mode">kanban</field><field name="view_id" ref="view_pick_desk_kanban"/><field name="act_window_id" ref="action_pick_desk"/>
+  </record>
+  <record id="action_pick_desk_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="3"/><field name="view_mode">form</field><field name="view_id" ref="view_pick_order_form"/><field name="act_window_id" ref="action_pick_desk"/>
+  </record>
+  <menuitem id="menu_pick_desk" name="Mesa de despacho" parent="menu_dispatch" action="action_pick_desk" sequence="20" groups="group_supervisor"/>
+
+  <record id="view_desk_products_search" model="ir.ui.view">
+    <field name="name">radis.pick.task.desk.search</field><field name="model">radis.pick.task</field>
+    <field name="arch" type="xml"><search>
+      <field name="document_number"/><field name="product_id"/><field name="sku"/><field name="sector_id"/>
+      <filter name="to_verify" string="Por consolidar" domain="[('desk_task_to_verify','=',True)]"/>
+      <filter name="to_release" string="Listo para salida" domain="[('desk_task_to_release','=',True)]"/>
+      <separator/><filter name="by_document" string="Documento" context="{'group_by':'order_id'}"/>
+    </search></field>
+  </record>
+  <record id="view_desk_products_list" model="ir.ui.view">
+    <field name="name">radis.pick.task.desk.list</field><field name="model">radis.pick.task</field>
+    <field name="arch" type="xml"><list create="0" edit="0" delete="0" default_order="document_number, id">
+      <field name="document_number"/><field name="product_id"/><field name="sector_id"/><field name="staging" optional="hide"/>
+      <field name="requires_serial" optional="hide"/><field name="desk_task_verify"/><field name="desk_task_ready"/><field name="desk_task_pending"/>
+      <field name="desk_task_to_verify" column_invisible="1"/><field name="desk_task_to_release" column_invisible="1"/>
+      <button name="action_consolidate" type="object" string="Consolidar / escanear" invisible="not desk_task_to_verify"/>
+      <button name="action_desk_partial_output" type="object" string="Ajustar salida" invisible="not desk_task_to_release"/>
+    </list></field>
+  </record>
+  <record id="view_desk_products_kanban" model="ir.ui.view">
+    <field name="name">radis.pick.task.desk.kanban</field><field name="model">radis.pick.task</field>
+    <field name="arch" type="xml"><kanban create="0" edit="0" delete="0" quick_create="0" records_draggable="0" default_order="document_number, id" class="radis_dispatch_cards">
+      <field name="desk_task_to_verify"/><field name="desk_task_to_release"/>
+      <templates><t t-name="card">
+        <div class="radis_card_meta"><field name="document_number"/> · <field name="sector_id"/></div>
+        <div class="radis_card_title"><field name="product_id"/></div>
+        <div class="radis_desk_metrics">
+          <div><span>Por consolidar</span><strong><field name="desk_task_verify"/></strong></div>
+          <div><span>Listo para generar salida</span><strong><field name="desk_task_ready"/></strong></div>
+          <div><span>Por recoger (tarea)</span><strong><field name="desk_task_pending"/></strong></div>
+        </div>
+        <div class="d-flex flex-wrap gap-2 mt-3 radis_desk_buttons">
+          <button name="action_consolidate" type="object" class="btn btn-primary" t-if="record.desk_task_to_verify.raw_value">Consolidar / escanear</button>
+          <button name="action_desk_partial_output" type="object" class="btn btn-secondary" t-if="record.desk_task_to_release.raw_value">Ajustar salida</button>
+        </div>
+      </t></templates>
+    </kanban></field>
+  </record>
+  <record id="action_desk_products" model="ir.actions.act_window">
+    <field name="name">Productos de despacho</field><field name="res_model">radis.pick.task</field>
+    <field name="view_mode">list,kanban,form</field><field name="search_view_id" ref="view_desk_products_search"/>
+    <field name="domain">[('order_state','=','active')]</field>
+  </record>
+  <record id="action_desk_products_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="1"/><field name="view_mode">list</field><field name="view_id" ref="view_desk_products_list"/><field name="act_window_id" ref="action_desk_products"/>
+  </record>
+  <record id="action_desk_products_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="2"/><field name="view_mode">kanban</field><field name="view_id" ref="view_desk_products_kanban"/><field name="act_window_id" ref="action_desk_products"/>
+  </record>
+  <record id="action_desk_products_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="3"/><field name="view_mode">form</field><field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_desk_products"/>
+  </record>
+  <record id="view_pick_desk_wizard" model="ir.ui.view">
+    <field name="name">radis.pick.desk.wizard.form</field><field name="model">radis.pick.desk.wizard</field>
+    <field name="arch" type="xml">
+      <form class="radis_dispatch_mobile_form radis_desk_review">
+        <field name="done" invisible="1"/><field name="mode" invisible="1"/><field name="has_selection" invisible="1"/><field name="serial_count" invisible="1"/><field name="output_ids" invisible="1"/>
+        <div class="alert alert-info" invisible="done or mode != 'consolidate'">Verifique la mercadería presente en el área de consolidación. Desmarque lo que no haya recibido. Para cantidades parciales o series, use Ver productos.</div>
+        <div class="alert alert-info" invisible="done or mode != 'release'">Seleccione las cantidades consolidadas que se incluirán en cada salida. No se envía al ERP ni se genera una guía todavía.</div>
+        <div class="alert alert-warning" invisible="done or not serial_count">Hay productos con series. Verifíquelos por escaneo desde Ver productos.</div>
+        <field name="line_ids" nolabel="1" invisible="done">
+          <list editable="bottom" create="0" delete="0">
+            <field name="include" readonly="series_required"/>
+            <field name="document_number"/><field name="product_id"/><field name="sector_id" optional="hide"/><field name="staging" optional="hide"/>
+            <field name="quantity_summary"/><field name="series_required" string="Requiere escaneo" optional="show"/>
+          </list>
+        </field>
+        <div class="d-flex align-items-center gap-2 mt-3" invisible="done or mode != 'consolidate'">
+          <field name="verified" nolabel="1"/><label for="verified"/>
+        </div>
+        <field name="result" nolabel="1" invisible="not done" readonly="1"/>
+        <footer>
+          <button name="action_apply" type="object" string="Consolidar seleccionados" class="btn-primary" invisible="done or mode != 'consolidate' or not verified or not has_selection"/>
+          <button name="action_apply" type="object" string="Crear salidas" class="btn-primary" invisible="done or mode != 'release' or not has_selection"/>
+          <button name="action_products" type="object" string="Ver productos" class="btn-secondary" invisible="done"/>
+          <button name="action_outputs" type="object" string="Ver salidas generadas" class="btn-primary" invisible="not done or not output_ids"/>
+          <button name="action_back" type="object" string="Volver a la mesa" class="btn-secondary" invisible="not done"/>
+          <button string="Cancelar" special="cancel" class="btn-secondary" invisible="done"/>
+        </footer>
+      </form>
+    </field>
+  </record>
+</odoo>
