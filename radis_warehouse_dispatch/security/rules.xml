@@ -31,4 +31,5 @@
 <record id="rule_pending_line_scope" model="ir.rule"><field name="name">Líneas pendientes: bodegas autorizadas</field><field name="model_id" ref="model_radis_dispatch_pending_line"/><field name="domain_force">[('document_ref.company_id','=',company_id),('document_ref.control_id.dispatch_user_ids','in',[user.id])]</field></record>
 <record id="rule_responsibility_history_company" model="ir.rule"><field name="name">Historial responsables: empresa activa</field><field name="model_id" ref="model_radis_pick_responsibility_history"/><field name="domain_force">[('company_id','=',company_id)]</field></record>
 <record id="rule_dispatch_plate_factor_company" model="ir.rule"><field name="name">Equivalencias placa: compañía</field><field name="model_id" ref="model_radis_dispatch_plate_factor"/><field name="domain_force">[('company_id','in',company_ids)]</field></record>
+ <record id="rule_dispatch_locality_company" model="ir.rule"><field name="name">Localidades ERP: empresa activa</field><field name="model_id" ref="model_radis_dispatch_locality"/><field name="domain_force">[('company_id','=',company_id)]</field></record>
 </odoo>

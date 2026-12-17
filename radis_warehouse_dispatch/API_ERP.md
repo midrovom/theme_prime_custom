@@ -8,16 +8,18 @@
 | `facturas/pendientes` | `radis_dispatch_facturas_pendientes` |
 | `facturas/detalle` | `radis_dispatch_facturas_detalle` |
 | `series/validar` | `radis_dispatch_series_validar` |
-| `localidades` | `radis_dispatch_localidades` |
+| `localidades` (POST anterior, no obligatorio desde R1.23) | `radis_dispatch_localidades` |
 | `guias/ultima` | `radis_dispatch_guias_ultima` |
 | `guias/reservar` | `radis_dispatch_guias_reservar` |
 | `despachos/confirmar` | `radis_dispatch_confirmar` |
 | `despachos/estado` | `radis_dispatch_estado` |
 | `guias/estado` | `radis_dispatch_guias_estado` |
 
+**R1.23:** la consulta de localidades se realiza por el GET independiente `getlocalidades/{empresa}`. Consulte `R1_23_LOCALIDADES_GET.md` para el nuevo contrato. La reserva y confirmación definitivas conservan el contrato POST.
+
 **Firma POST por verificar:** los fuentes entregados muestran `call_api('getguiaslogistica', method='get', company_id=...)`; no incluyen la implementación de `api.administrator` ni ejemplos POST. El administrador debe informar el parámetro exacto para el cuerpo JSON. Despachos pasa un diccionario con `empresa` incluido, comprueba la firma con `inspect.signature` antes de ejecutar y nunca prueba firmas alternativas después de una llamada. No se habilita la cola mientras no se marque Habilitar operación ERP. Se aceptan objetos JSON directos o envueltos en `{"success":true,"data":{...}}` (si `success` está presente, debe ser `true`). Una respuesta fallida, ambigua o no interpretable no confirma un registro.
 
-No usar números JSON para códigos, claves, identificaciones ni secuenciales: conservar ceros como cadenas. Cantidades no negativas: enteros para unidad/caja/pallet; hasta tres decimales para m2/metro/kg. Los códigos de unidad son explícitos, sin inferencia por descripción. Un rechazo lógico definitivo se expresa dentro de un objeto de resultado válido con las garantías descritas abajo, no mediante timeout/error HTTP. Mantener la idempotencia incluso ante reintento o cambio de conexión. Antes de habilitar, comprobar que los diez nombres apuntan a POST activos de la empresa, probar ping y probar operaciones reales en ambiente de pruebas.
+No usar números JSON para códigos, claves, identificaciones ni secuenciales: conservar ceros como cadenas. Cantidades no negativas: enteros para unidad/caja/pallet; hasta tres decimales para m2/metro/kg. Los códigos de unidad son explícitos, sin inferencia por descripción. Un rechazo lógico definitivo se expresa dentro de un objeto de resultado válido con las garantías descritas abajo, no mediante timeout/error HTTP. Mantener la idempotencia incluso ante reintento o cambio de conexión. Antes de habilitar, comprobar que los nueve servicios POST vigentes (sin el listado anterior de localidades) apuntan a POST activos de la empresa, probar ping y probar operaciones reales en ambiente de pruebas.
 
 ## 1. Ping
 
@@ -78,7 +80,7 @@ Verificar pertenencia, estado físico y disponibilidad para despacho de esa fact
 
 ## 5. Localidades y último secuencial
 
-`POST /localidades` → `{"localidades":[ ... ]}`. Cada objeto tiene la misma estructura que `/guias/ultima`.
+Listado anterior (POST) sustituido por `GET getlocalidades/{empresa}` en R1.23. La localidad seleccionada no reserva secuencial. La consulta definitiva siguiente se conserva sin cambios.
 
 `POST /guias/ultima` solicitud `{"empresa":"TRANSCASH","localidad":"L001"}` → objeto directo:
 

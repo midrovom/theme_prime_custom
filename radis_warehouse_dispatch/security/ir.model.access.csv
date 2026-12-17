@@ -42,3 +42,4 @@ access_quick_prepare_supervisor,Preparación directa supervisor,model_radis_pick
 access_quick_prepare_line_supervisor,Productos preparación directa supervisor,model_radis_pick_quick_prepare_line,group_supervisor,1,1,1,1
 access_pick_desk_wizard_supervisor,Mesa despacho supervisor,model_radis_pick_desk_wizard,group_supervisor,1,1,1,1
 access_pick_desk_line_supervisor,Lineas mesa despacho supervisor,model_radis_pick_desk_line,group_supervisor,1,1,1,1
+access_dispatch_locality_supervisor,Localidades ERP solo consulta,model_radis_dispatch_locality,group_supervisor,1,0,0,0

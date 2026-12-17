@@ -173,6 +173,10 @@ class BatchWizard(models.TransientModel):
     tc_vehicle_id=fields.Many2one('tc.vehicle',string='Vehículo')
     locality_ids=fields.One2many('radis.dispatch.locality.row','wizard_id',readonly=True)
     locality_id=fields.Many2one('radis.dispatch.locality.row',string='Localidad de emisión',domain="[('wizard_id','=',id)]")
+    erp_locality_id=fields.Many2one('radis.dispatch.locality',string='Localidad de emisión')
+    locality_catalog_ready=fields.Boolean(compute='_compute_locality_catalog')
+    locality_catalog_registry=fields.Char(compute='_compute_locality_catalog')
+    locality_catalog_status=fields.Char('Catálogo de localidades',compute='_compute_locality_catalog')
     locality_code_input=fields.Char('Código localidad ERP (manual)', help='Opcional: ingrese el código real si no ha consultado las localidades. Se valida con el ERP al generar el lote.')
     last_sequence=fields.Char('Última guía ERP',readonly=True)
     start_date=fields.Date('Inicio traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
@@ -194,30 +198,108 @@ class BatchWizard(models.TransientModel):
         require(self.env,SUP); self.ensure_one(); self.check_access('read')
         return self.env['radis.dispatch.config']._for_company(self.env.company)
 
+    def _catalog_config(self):
+        self.ensure_one()
+        if self.company_id!=self.env.company:
+            return self.env['radis.dispatch.config'].browse()
+        return self.env['radis.dispatch.config'].sudo().search([('company_id','=',self.company_id.id),('active','=',True)],limit=1)
+
+    @api.depends('company_id','company_id.company_registry')
+    def _compute_locality_catalog(self):
+        for wizard in self:
+            registry=(wizard.company_id.company_registry or '').strip()
+            cfg=wizard._catalog_config()
+            ready=bool(cfg and cfg.locality_last_sync and registry and cfg.locality_sync_registry==registry)
+            wizard.locality_catalog_registry=registry
+            wizard.locality_catalog_ready=ready
+            if ready:
+                wizard.locality_catalog_status=_('%s localidades activas · catálogo sincronizado') % cfg.locality_saved_count
+            else:
+                wizard.locality_catalog_status=_('Sin catálogo sincronizado: consulte localidades ERP.')
+
+    def _remap_saved_catalog(self):
+        self.ensure_one()
+        if self.company_id!=self.env.company:
+            return
+        code=(self.locality_code_input or '').strip()
+        if not code:
+            return
+        local=self.env['radis.dispatch.locality']._active_catalog(self.company_id,code)
+        if len(local)==1:
+            vals={'erp_locality_id':local.id,'locality_id':False,'locality_code_input':False}
+            if not self.origin and local.origin:
+                vals['origin']=local.origin
+            self.write(vals)
+
+    @api.model_create_multi
+    def create(self,vals_list):
+        records=super().create(vals_list)
+        for wizard in records:
+            if not wizard.erp_locality_id:
+                wizard._remap_saved_catalog()
+        return records
+
     def action_localities(self):
-        cfg=self._cfg(); result=cfg._request('localidades'); rows=result.get('localidades')
-        if not isinstance(rows,list) or len(rows)>1000: raise UserError(_('Listado de localidades inválido.'))
-        vals=[]; seen=set()
-        for x in rows:
-            loc=validated(logic.locality,x,cfg.company_code)
-            if loc['codigo'] in seen: raise UserError(_('Localidades ERP duplicadas.'))
-            seen.add(loc['codigo']); vals.append(fields.Command.create({'code':loc['codigo'],'name':loc['nombre']+' ('+loc['establecimiento']+'-'+loc['punto_emision']+')','origin':loc['direccion']}))
-        self.write({'locality_id':False,'locality_code_input':False,'last_sequence':False,'locality_ids':[fields.Command.clear()]+vals})
+        self.ensure_one(); require(self.env,SUP); self.check_access('read')
+        if self.company_id!=self.env.company:
+            raise AccessError(_('Seleccione la compañía activa.'))
+        cfg=self.env['radis.dispatch.config']._locality_config(self.env.company)
+        cfg._sync_localities()
+        # Preserve an existing valid selection; remap legacy saved codes.
+        current=self.erp_locality_id
+        if current and (not current.active or current.company_id!=self.company_id or current.company_code!=(self.company_id.company_registry or '').strip()):
+            self.write({'erp_locality_id':False,'locality_code_input':current.code})
+        elif not current and self.locality_id:
+            self.write({'locality_code_input':self.locality_id.code,'locality_id':False})
+        if not self.erp_locality_id:
+            self._remap_saved_catalog()
+        self.write({'last_sequence':False})
+        self.invalidate_recordset(['locality_catalog_ready','locality_catalog_registry','locality_catalog_status'])
         return open_wizard(self)
+
+    @api.onchange('erp_locality_id')
+    def _onchange_erp_locality(self):
+        if self.erp_locality_id:
+            self.locality_id=False
+            self.locality_code_input=False
+            self.origin=self.erp_locality_id.origin or False
+        self.last_sequence=False
 
     @api.onchange('locality_id')
     def _onchange_loc(self):
         if self.locality_id:
+            self.erp_locality_id=False
             self.origin=self.locality_id.origin
             self.locality_code_input=False
         self.last_sequence=False
 
-    def _locality(self,cfg):
-        if self.locality_id and self.locality_id.wizard_id!=self: raise UserError(_('Localidad fuera de este lote.'))
+    def _selected_locality_code(self):
+        self.ensure_one()
+        if self.company_id!=self.env.company:
+            raise AccessError(_('Localidad fuera de la empresa activa.'))
+        if self.locality_id and self.locality_id.wizard_id!=self:
+            raise UserError(_('Localidad fuera de este lote.'))
         manual=(self.locality_code_input or '').strip()
-        if self.locality_id and manual and manual!=self.locality_id.code: raise UserError(_('Seleccione una sola localidad de emisión.'))
-        code=self.locality_id.code or manual
+        legacy=self.locality_id.code
+        local=self.erp_locality_id
+        if local:
+            local.check_access('read')
+            registry=(self.company_id.company_registry or '').strip()
+            if not local.active or local.company_id!=self.company_id or local.company_code!=registry:
+                raise UserError(_('Seleccione una localidad vigente de la empresa activa.'))
+        values={v for v in (manual,legacy,local.code) if v}
+        if len(values)>1:
+            raise UserError(_('Seleccione una sola localidad de emisión.'))
+        code=next(iter(values),False)
         code=validated(logic.text,code,'código de localidad ERP',80)
+        cfg=self._catalog_config()
+        ready=bool(cfg and cfg.locality_last_sync and cfg.locality_sync_registry==(self.company_id.company_registry or '').strip())
+        if ready and not self.env['radis.dispatch.locality']._active_catalog(self.company_id,code):
+            raise UserError(_('La localidad ya no está activa en el catálogo ERP. Seleccione otra localidad vigente.'))
+        return code
+
+    def _locality(self,cfg):
+        code=self._selected_locality_code()
         data=cfg._request('guias/ultima',{'localidad':code})
         return validated(logic.locality,data,cfg.company_code,code)
 

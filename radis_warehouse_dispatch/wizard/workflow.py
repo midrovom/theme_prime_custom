@@ -24,9 +24,10 @@ class TransportWorkflow(models.TransientModel):
         if any(any(d[k]!=first[k] for k in keys) for d in docs):
             raise UserError(_('Los despachos tienen transportes o fechas diferentes. Seleccione un grupo con los mismos datos.'))
         self.write({'tc_transport_id':first.planned_transport_id.id,'tc_driver_id':first.planned_driver_id.id,
-            'tc_vehicle_id':first.planned_vehicle_id.id,'locality_id':False,'locality_code_input':first.planned_locality,
+            'tc_vehicle_id':first.planned_vehicle_id.id,'locality_id':False,'erp_locality_id':False,'locality_code_input':first.planned_locality,
             'start_date':first.departure_date,'end_date':first.departure_end,'origin':first.planned_origin,
             'reason':first.planned_reason,'route':first.planned_route,'last_sequence':False})
+        self._remap_saved_catalog()
         return self._transport_open()
 
     def _transport_open(self):
@@ -51,12 +52,9 @@ class TransportWorkflow(models.TransientModel):
         if len(docs.control_id.physical_root_id)!=1: raise UserError(_('Seleccione despachos de un mismo galpón físico.'))
         if not self.start_date or not self.end_date or self.start_date<local_today() or self.end_date<self.start_date:
             raise UserError(_('Fechas inválidas: programe hoy o un día posterior.'))
-        if self.locality_id and self.locality_id.wizard_id!=self: raise UserError(_('Localidad fuera del asistente.'))
-        manual=(self.locality_code_input or '').strip()
-        if self.locality_id and manual and manual!=self.locality_id.code: raise UserError(_('Seleccione una sola localidad.'))
-        code=self.locality_id.code or manual
-        if not code or len(code)>80 or not (self.origin or '').strip() or not (self.reason or '').strip():
-            raise UserError(_('Ingrese código de localidad, origen y motivo.'))
+        code=self._selected_locality_code()
+        if not (self.origin or '').strip() or not (self.reason or '').strip():
+            raise UserError(_('Ingrese origen y motivo.'))
         return docs,code
 
     def _save_transport(self, docs, code):

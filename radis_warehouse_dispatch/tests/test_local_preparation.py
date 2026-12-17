@@ -70,5 +70,5 @@ class LocalPreparationTests(unittest.TestCase):
         s=src('models/batch.py','DispatchProcessing','_process_step')
         self.assertLess(s.index('._check_final_services('),s.index('._refresh(complete=True, verify_serials=True, live=True)'));self.assertLess(s.index('._refresh(complete=True, verify_serials=True, live=True)'),s.index('._reserve()'))
     def test_manual_locality_resolved_only_when_requested(self):
-        f=method('wizard/operations.py','BatchWizard','_locality',validated=lambda fn,value,*a:value,logic=NS(text=None,locality=None));req=Mock(return_value={'codigo':'001'});cfg=NS(_request=req,company_code='2');r=NS(locality_id=NS(code=False,__bool__=lambda:False),locality_code_input='001');r.locality_id=type('Empty',(),{'code':False,'__bool__':lambda self:False})()
+        f=method('wizard/operations.py','BatchWizard','_locality',validated=lambda fn,value,*a:value,logic=NS(text=None,locality=None));req=Mock(return_value={'codigo':'001'});cfg=NS(_request=req,company_code='2');r=NS(locality_id=NS(code=False,__bool__=lambda:False),locality_code_input='001');r.locality_id=type('Empty',(),{'code':False,'__bool__':lambda self:False})();r._selected_locality_code=Mock(return_value='001')
         self.assertEqual(f(r,cfg),{'codigo':'001'});req.assert_called_once_with('guias/ultima',{'localidad':'001'})

@@ -63,7 +63,7 @@ class ERPConfig(models.Model):
 
     def _service_names(self):
         self.ensure_one()
-        return {'ping': self.api_ping, 'facturas/pendientes': self.api_facturas_pendientes, 'facturas/detalle': self.api_facturas_detalle, 'series/validar': self.api_series_validar, 'localidades': self.api_localidades, 'guias/ultima': self.api_guias_ultima, 'guias/reservar': self.api_guias_reservar, 'despachos/confirmar': self.api_despachos_confirmar, 'despachos/estado': self.api_despachos_estado, 'guias/estado': self.api_guias_estado}
+        return {'ping': self.api_ping, 'facturas/pendientes': self.api_facturas_pendientes, 'facturas/detalle': self.api_facturas_detalle, 'series/validar': self.api_series_validar, 'localidades': self.api_localidades or api_contract.DEFAULT_NAMES['localidades'], 'guias/ultima': self.api_guias_ultima, 'guias/reservar': self.api_guias_reservar, 'despachos/confirmar': self.api_despachos_confirmar, 'despachos/estado': self.api_despachos_estado, 'guias/estado': self.api_guias_estado}
 
     @api.depends('payload_argument', 'api_enabled', 'active', 'api_ping', 'api_facturas_pendientes', 'api_facturas_detalle', 'api_series_validar', 'api_localidades', 'api_guias_ultima', 'api_guias_reservar', 'api_despachos_confirmar', 'api_despachos_estado', 'api_guias_estado')
     def _compute_api_ready(self):
@@ -153,12 +153,14 @@ class ERPConfig(models.Model):
         require(self.env, ADM)
         self.ensure_one(); self.check_access('read')
         for endpoint in api_contract.DEFAULT_NAMES:
+            if endpoint=='localidades':
+                continue  # GET catalogue is independent of definitive POST services.
             admin, name = self.sudo()._api_record(endpoint)
             try:
                 api_contract.call_kwargs(self._post_method(admin), self.company_id.id, self.payload_argument, {})
             except ValueError as exc:
                 raise UserError(str(exc)) from None
-        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'10 servicios activos y firma formal compatible; aún falta probar el envío real.','type':'success','sticky':False}}
+        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'9 servicios POST activos y firma formal compatible; localidades se consulta por GET. Aún falta probar el envío real.','type':'success','sticky':False}}
 
     def action_test(self):
         require(self.env, ADM)
