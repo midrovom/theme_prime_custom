@@ -29,6 +29,7 @@ function setup(onClick) {
         const card = new registryData.radis_pending_select_card.component();
         card.env = env;
         card.props = { record: { resId: id } };
+        card.setup();
         return card;
     }
     return { view, model, card };
@@ -42,11 +43,12 @@ test('card A and C call existing bulk button, no form open, no duplicate RPC', a
         return new Promise((done) => { resolve = done; });
     });
     const a = card(1), c = card(3);
-    a.toggle();
-    c.toggle();
+    a.onSelectionChange({ target: { checked: true } });
+    c.onSelectionChange({ target: { checked: true } });
+    c.onSelectionChange({ target: { checked: true } });
     assert.equal(a.selected, true);
     assert.equal(c.selected, true);
-    card(-1).toggle();
+    card(-1).onSelectionChange({ target: { checked: true } });
     const inProgress = view.rwPrepare();
     await view.rwPrepare();
     assert.equal(requests.length, 1);
@@ -60,15 +62,15 @@ test('card A and C call existing bulk button, no form open, no duplicate RPC', a
     resolve();
     await inProgress;
     assert.equal(view.rwSelection.ids.length, 0);
-    assert.match(template, /t-on-click\.stop="toggle"/);
+    assert.match(template, /t-on-click\.stop="stopCardClick"/);
 });
 
 test('clear/toggle off and failed request keep selection recoverable', async () => {
     const { view, card } = setup(async () => { throw Error('RPC failed'); });
-    card(2).toggle();
-    card(2).toggle();
+    card(2).onSelectionChange({ target: { checked: true } });
+    card(2).onSelectionChange({ target: { checked: false } });
     assert.equal(view.rwSelection.ids.length, 0);
-    card(3).toggle();
+    card(3).onSelectionChange({ target: { checked: true } });
     await assert.rejects(view.rwPrepare(), /RPC failed/);
     assert.equal(view.rwSelection.busy, false);
     assert.equal(card(3).selected, true);

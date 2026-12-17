@@ -9,18 +9,20 @@ class PendingSelectionController extends KanbanController {
     setup() {
         super.setup();
         this.rwAction = useService('action');
-        this.rwSelection = useState({ ids: [], busy: false });
+        const sharedState = { ids: [], busy: false };
+        this.rwSelection = useState(sharedState);
         useSubEnv({
             rwPendingSelection: {
-                state: this.rwSelection,
-                toggle: (id) => this.rwToggle(id),
+                state: sharedState,
+                setSelected: (id, checked) => this.rwSetSelected(id, checked),
             },
         });
     }
-    rwToggle(id) {
+    rwSetSelected(id, checked) {
         if (!Number.isInteger(id) || id <= 0 || this.rwSelection.busy) return;
         const ids = this.rwSelection.ids;
-        this.rwSelection.ids = ids.includes(id) ? ids.filter((value) => value !== id) : [...ids, id];
+        if (ids.includes(id) === checked) return;
+        this.rwSelection.ids = checked ? [...ids, id] : ids.filter((value) => value !== id);
     }
     rwClear() {
         if (!this.rwSelection.busy) this.rwSelection.ids = [];
@@ -50,10 +52,22 @@ class PendingSelectionController extends KanbanController {
 class PendingSelectionCard extends Component {
     static template = 'radis_warehouse_dispatch.PendingSelectionCard';
     static props = { record: Object, readonly: { type: Boolean, optional: true } };
+    setup() {
+        this.selection = this.env.rwPendingSelection;
+        // Each card subscribes independently; updating the toolbar alone does
+        // not render a KanbanRecord whose props have not changed.
+        this.state = this.selection ? useState(this.selection.state) : null;
+    }
     get id() { return this.props.record.resId; }
-    get state() { return this.env.rwPendingSelection?.state; }
     get selected() { return this.state?.ids.includes(this.id); }
-    toggle() { this.env.rwPendingSelection?.toggle(this.id); }
+    stopCardClick() {}
+    onSelectionChange(ev) {
+        if (this.state?.busy) {
+            ev.target.checked = this.selected;
+            return;
+        }
+        this.selection?.setSelected(this.id, ev.target.checked);
+    }
 }
 
 registry.category('views').add('radis_pending_select_kanban', {
