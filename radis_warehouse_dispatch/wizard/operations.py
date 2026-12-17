@@ -5,7 +5,7 @@ from odoo import api, fields, models, _
 from odoo.exceptions import UserError, AccessError
 from ..models.config import OP, SUP, require
 from ..models.dispatch import ACTIVE, validated
-from ..models import logic
+from ..models import logic, guide_numbers
 
 
 def open_wizard(record):
@@ -178,7 +178,8 @@ class BatchWizard(models.TransientModel):
     locality_catalog_registry=fields.Char(compute='_compute_locality_catalog')
     locality_catalog_status=fields.Char('Catálogo de localidades',compute='_compute_locality_catalog')
     locality_code_input=fields.Char('Código localidad ERP (manual)', help='Opcional: ingrese el código real si no ha consultado las localidades. Se valida con el ERP al generar el lote.')
-    last_sequence=fields.Char('Última guía ERP',readonly=True)
+    last_sequence=fields.Char('Última guía consultada',readonly=True)
+    number_preview=fields.Char('Próxima guía estimada',compute='_compute_number_preview')
     start_date=fields.Date('Inicio traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
     end_date=fields.Date('Fin traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
     origin=fields.Char('Dirección origen')
@@ -193,10 +194,6 @@ class BatchWizard(models.TransientModel):
             docs=self.env['radis.dispatch'].browse(self.env.context.get('active_ids',[])).exists(); docs.check_access('read')
             res['dispatch_ids']=[fields.Command.set(docs.filtered(lambda d:d.state=='ready' and d.company_id==self.env.company).ids)]
         return res
-
-    def _cfg(self):
-        require(self.env,SUP); self.ensure_one(); self.check_access('read')
-        return self.env['radis.dispatch.config']._for_company(self.env.company)
 
     def _catalog_config(self):
         self.ensure_one()
@@ -229,6 +226,8 @@ class BatchWizard(models.TransientModel):
         local=self.env['radis.dispatch.locality']._active_catalog(self.company_id,code)
         if len(local)==1:
             vals={'erp_locality_id':local.id,'locality_id':False,'locality_code_input':False}
+            if local.establishment and local.emission_point and local.last_sequence:
+                vals['last_sequence']='-'.join((local.establishment,local.emission_point,local.last_sequence))
             if not self.origin and local.origin:
                 vals['origin']=local.origin
             self.write(vals)
@@ -246,6 +245,7 @@ class BatchWizard(models.TransientModel):
         if self.company_id!=self.env.company:
             raise AccessError(_('Seleccione la compañía activa.'))
         cfg=self.env['radis.dispatch.config']._locality_config(self.env.company)
+        previous = self.erp_locality_id.origin
         cfg._sync_localities()
         # Preserve an existing valid selection; remap legacy saved codes.
         current=self.erp_locality_id
@@ -255,8 +255,13 @@ class BatchWizard(models.TransientModel):
             self.write({'locality_code_input':self.locality_id.code,'locality_id':False})
         if not self.erp_locality_id:
             self._remap_saved_catalog()
-        self.write({'last_sequence':False})
-        self.invalidate_recordset(['locality_catalog_ready','locality_catalog_registry','locality_catalog_status'])
+        local=self.erp_locality_id
+        last='-'.join((local.establishment,local.emission_point,local.last_sequence)) if local and local.establishment and local.emission_point and local.last_sequence else False
+        updates={'last_sequence':last}
+        if local and (not self.origin or previous==self.origin):
+            updates['origin']=local.origin or False
+        self.write(updates)
+        self.invalidate_recordset(['locality_catalog_ready','locality_catalog_registry','locality_catalog_status','number_preview'])
         return open_wizard(self)
 
     @api.onchange('erp_locality_id')
@@ -266,6 +271,9 @@ class BatchWizard(models.TransientModel):
             self.locality_code_input=False
             self.origin=self.erp_locality_id.origin or False
         self.last_sequence=False
+        local=self.erp_locality_id
+        if local and local.establishment and local.emission_point and local.last_sequence:
+            self.last_sequence='-'.join((local.establishment,local.emission_point,local.last_sequence))
 
     @api.onchange('locality_id')
     def _onchange_loc(self):
@@ -300,59 +308,122 @@ class BatchWizard(models.TransientModel):
             raise UserError(_('La localidad ya no está activa en el catálogo ERP. Seleccione otra localidad vigente.'))
         return code
 
-    def _locality(self,cfg):
-        code=self._selected_locality_code()
-        data=cfg._request('guias/ultima',{'localidad':code})
-        return validated(logic.locality,data,cfg.company_code,code)
+    def _locality_data(self, local):
+        self.ensure_one()
+        if not local.last_sequence:
+            raise UserError(_('La localidad %s debe devolver ultimo_secuencial en getlocalidades. '
+                              'Si la serie es nueva, envíe 0 de forma explícita. %s') %
+                            (local.code, local.metadata_warning or ''))
+        company=self.company_id
+        if not (local.establishment and local.emission_point and local.environment):
+            raise UserError(_('Falta establecimiento, punto de emisión o ambiente en la localidad %s.') % local.code)
+        data = dict(empresa=local.company_code, codigo=local.code, nombre=local.locality_name,
+                    ruc=validated(guide_numbers.issuer, company.vat), razon_social=company.name,
+                    establecimiento=local.establishment, punto_emision=local.emission_point,
+                    ambiente=local.environment, direccion=local.origin or self.origin,
+                    ultimo_secuencial=local.last_sequence)
+        return validated(logic.locality, data, (company.company_registry or '').strip(), local.code)
+
+    def _fresh_locality(self, cfg, code):
+        """Get one complete current snapshot per generation, even after a preview."""
+        self.ensure_one()
+        if cfg.company_id != self.env.company or self.company_id != self.env.company:
+            raise AccessError(_('La localidad no pertenece a la empresa activa.'))
+        old = self.erp_locality_id
+        before = (old.establishment, old.emission_point, old.environment) if old else ()
+        old_origin = old.origin if old else False
+        cfg._sync_localities()
+        model = self.env['radis.dispatch.locality']
+        local = model._active_catalog(self.company_id,code)
+        if len(local)!=1:
+            raise UserError(_('RADIS no devolvió la localidad %s activa. Actualice las localidades.') % code)
+        if before and any(a and a!=b for a,b in zip(before,
+                (local.establishment,local.emission_point,local.environment))):
+            raise UserError(_('La serie o el ambiente de %s cambió en RADIS. Actualice las localidades y vuelva a seleccionar.') % code)
+        if old_origin and old_origin == self.origin and old_origin != local.origin:
+            raise UserError(_('Cambió la dirección de origen en RADIS. Actualice las localidades y revise el origen.'))
+        loc = self._locality_data(local)
+        peers = model.search([('company_id','=',self.company_id.id), ('company_code','=',local.company_code),
+            ('active','=',True), ('establishment','=',local.establishment), ('emission_point','=',local.emission_point),
+            ('environment','=',local.environment)])
+        if any(row.last_sequence and row.last_sequence!=local.last_sequence for row in peers):
+            raise UserError(_('RADIS informó distintos últimos números para la misma serie. Revise las localidades.'))
+        self.write({'erp_locality_id':local.id, 'locality_id':False, 'locality_code_input':False,
+                    'last_sequence':guide_numbers.formatted(loc, int(local.last_sequence)),
+                    'origin':self.origin or loc['direccion']})
+        self.invalidate_recordset(['locality_catalog_ready','locality_catalog_registry',
+                                  'locality_catalog_status','number_preview'])
+        return loc
+
+    @api.depends('erp_locality_id', 'erp_locality_id.last_sequence', 'erp_locality_id.establishment',
+                 'erp_locality_id.emission_point', 'erp_locality_id.environment', 'company_id',
+                 'dispatch_ids', 'origin')
+    def _compute_number_preview(self):
+        for w in self:
+            w.number_preview = False
+            local = w.erp_locality_id
+            if (not local or w.company_id != self.env.company or not local.active or
+                    local.company_id != w.company_id or local.company_code != (w.company_id.company_registry or '').strip()):
+                continue
+            try:
+                loc = w._locality_data(local)
+                last = guide_numbers.floor_from_get(loc, self.env['radis.dispatch']._guide_floor(loc))
+                first = guide_numbers.formatted(loc, last+1)
+                end = guide_numbers.formatted(loc, last+max(1,len(w.dispatch_ids)))
+                w.number_preview = first if first == end else _('%s a %s') % (first,end)
+            except (UserError,ValueError) as exc:
+                w.number_preview = str(exc)
 
     def action_last(self):
-        cfg=self._cfg(); loc=self._locality(cfg)
-        self.write({'last_sequence':loc['establecimiento']+'-'+loc['punto_emision']+'-'+loc['ultimo_secuencial'],'origin':self.origin or loc['direccion']})
+        self.ensure_one()
+        require(self.env, SUP)
+        self.check_access('read')
+        code = self._selected_locality_code()
+        cfg = self.env['radis.dispatch.config']._locality_config(self.env.company)
+        self._fresh_locality(cfg, code)
         return open_wizard(self)
 
-    def action_queue(self):
-        cfg=self._cfg(); docs=self.dispatch_ids.sorted('id')
-        if not docs or len(docs)>100: raise UserError(_('Seleccione de 1 a 100 despachos.'))
-        if self.company_id!=self.env.company: raise AccessError(_('La empresa del asistente no coincide con la activa.'))
-        for master in (self.tc_transport_id,self.tc_driver_id,self.tc_vehicle_id):
-            if not master.exists(): raise UserError(_('Seleccione transporte, chofer y vehículo existentes.'))
-            master.check_access('read')
-            if master.company_id!=self.env.company: raise AccessError(_('Maestro logístico de otra compañía.'))
-        issue=datetime.now(ZoneInfo('America/Guayaquil')).date()
-        if not self.start_date or not self.end_date or self.start_date<issue or self.end_date<self.start_date: raise UserError(_('Fechas de traslado inválidas.'))
-        if not self.origin or not self.origin.strip() or not self.reason or not self.reason.strip(): raise UserError(_('Origen y motivo obligatorios.'))
-        for d in docs: d._guard(supervisor=True); d._lock()
-        if any(d.state!='ready' or d.company_code!=cfg.company_code for d in docs): raise UserError(_('Solo despachos por confirmar de la empresa activa.'))
-        if len(docs.control_id.physical_root_id)!=1: raise UserError(_('El lote debe salir del mismo galpón físico.'))
-        cfg._check_final_services(any(l.requires_serial and l.picked for d in docs for l in d.line_ids))
-        loc=self._locality(cfg)
-        # The queue freezes selections; preflight and final registration validate
-        # each invoice independently, so a failed invoice does not block the lot.
+    def _generate_batch(self, docs, code):
+        """Only called after supervisor, company, warehouse and row locks."""
+        cfg = self.env['radis.dispatch.config']._locality_config(self.env.company)
         for d in docs:
-            if cfg.logistics_source == 'dispatch' and not d.local_source:
-                raise UserError(_('Preparación anterior al corte: cancele y vuelva a preparar desde el ERP.'))
-            if d.local_source:
-                d.sudo()._prepare_local_identity()
-            if d.total_picked<=0: raise UserError(_('Despacho vacío.'))
-        frozen={'localidad':loc,'transportista':{'nombre':self.tc_transport_id.name,'identificacion':self.tc_transport_id.ruc},
-                'chofer':{'nombre':self.tc_driver_id.name,'identificacion':self.tc_driver_id.identification},'vehiculo':{'placa':self.tc_vehicle_id.plate},
-                'direccion_origen':self.origin.strip(),'fecha_inicio':fields.Date.to_string(self.start_date),'fecha_fin':fields.Date.to_string(self.end_date),
-                'motivo':self.reason.strip(),'ruta':self.route or '','fecha_emision':fields.Date.to_string(issue)}
-        batch=self.env['radis.dispatch.batch'].sudo().create({'name':self.env['ir.sequence'].sudo().next_by_code('radis.dispatch.batch'), 'company_id':self.env.company.id,
-            'control_ids':[fields.Command.set(docs.control_id.ids)],'tc_transport_id':self.tc_transport_id.id,'tc_driver_id':self.tc_driver_id.id,'tc_vehicle_id':self.tc_vehicle_id.id,
-            'locality_code':loc['codigo'],'locality_name':loc['nombre'],'establishment':loc['establecimiento'],'emission_point':loc['punto_emision'],'last_sequence':loc['ultimo_secuencial'],
-            'issue_date':issue,'start_date':self.start_date,'end_date':self.end_date,'origin':self.origin,'reason':self.reason,'route':self.route,'frozen':frozen,'owner_id':self.env.uid})
-        for d in docs:
-            guide=dict(frozen, direccion_destino=d.destination, destinatario={'nombre':d.customer_name,'identificacion':d.customer_id_number},
-                documento_sustento={'tipo':'01','numero':d.invoice_number,'fecha':fields.Date.to_string(d.invoice_date),'clave_acceso':d.invoice_key})
-            payload=dict(d._identity(),idempotencia=d.uid,despacho=d.name,usuario=d.owner_id.login,confirmado_por=self.env.user.login,
-                productos=[{k:v for k,v in l.items() if k!='requiere_serie'} for l in d._picks() if l['cantidad']],guia_remision=guide)
-            if d.local_source:
-                guide['destinatario']['codigo']=d.customer_code or ''
-                guide['destino_codigo']=d.destination_code
-            d.sudo().write({'batch_id':batch.id,'state':'queued','payload':payload,'retry_at':False,'last_error':False})
-            d._event('Incluido en lote '+batch.name+'; datos de transporte congelados')
-        return {'type':'ir.actions.act_window','res_model':'radis.dispatch.batch','res_id':batch.id,'view_mode':'form','target':'current'}
+            d._check_before_numbering(cfg)
+        transport = {'nombre':validated(logic.text,self.tc_transport_id.name,'transportista'),
+                     'identificacion':validated(logic.text,self.tc_transport_id.ruc,'RUC del transportista')}
+        driver = {'nombre':validated(logic.text,self.tc_driver_id.name,'chofer'),
+                  'identificacion':validated(logic.text,self.tc_driver_id.identification,'identificación del chofer')}
+        plate = validated(logic.text,self.tc_vehicle_id.plate,'placa')
+        loc = self._fresh_locality(cfg, code)
+        issue = datetime.now(ZoneInfo('America/Guayaquil')).date()
+        if issue != self.start_date:
+            raise UserError(_('La fecha cambió. Revise la fecha de traslado antes de generar la guía.'))
+        numbers = docs._allocate_guide_numbers(loc,len(docs))
+        self._save_transport(docs,code)
+        frozen = {'localidad':loc,'transportista':transport,'chofer':driver,'vehiculo':{'placa':plate},
+                  'direccion_origen':self.origin.strip(),'fecha_inicio':fields.Date.to_string(self.start_date),
+                  'fecha_fin':fields.Date.to_string(self.end_date),'motivo':self.reason.strip(),
+                  'ruta':self.route or '','fecha_emision':fields.Date.to_string(issue)}
+        batch = self.env['radis.dispatch.batch'].sudo().create({
+            'name':self.env['ir.sequence'].sudo().next_by_code('radis.dispatch.batch'),
+            'company_id':self.env.company.id,'control_ids':[fields.Command.set(docs.control_id.ids)],
+            'tc_transport_id':self.tc_transport_id.id, 'tc_driver_id':self.tc_driver_id.id,
+            'tc_vehicle_id':self.tc_vehicle_id.id, 'locality_code':loc['codigo'],'locality_name':loc['nombre'],
+            'establishment':loc['establecimiento'],'emission_point':loc['punto_emision'],
+            'last_sequence':loc['ultimo_secuencial'], 'issue_date':issue,'start_date':self.start_date,
+            'end_date':self.end_date,'origin':self.origin.strip(),'reason':self.reason.strip(),
+            'route':self.route,'frozen':frozen,'owner_id':self.env.uid})
+        for d,n in zip(docs,numbers):
+            d._number_guide(batch,frozen,n)
+        return self._generated_window(docs)
+
+    def _generated_window(self, docs):
+        if len(docs)==1:
+            return docs.action_form()
+        if len(docs.batch_id)==1:
+            return {'type':'ir.actions.act_window','res_model':'radis.dispatch.batch','res_id':docs.batch_id.id,
+                    'view_mode':'form','views':[[False,'form']],'target':'current'}
+        return {'type':'ir.actions.act_window','name':_('Guías generadas'),'res_model':'radis.dispatch',
+                'domain':[('id','in',docs.ids)],'view_mode':'list,form','views':[[False,'list'],[False,'form']]}
 
 
 class LocalityRow(models.TransientModel):

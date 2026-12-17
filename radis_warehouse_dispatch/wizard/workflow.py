@@ -58,13 +58,15 @@ class TransportWorkflow(models.TransientModel):
         return docs,code
 
     def _save_transport(self, docs, code):
+        if any(d.guide_number or d.batch_id for d in docs):
+            raise UserError(_('La guía ya tiene número. Los datos de transporte están guardados en la guía.'))
         vals={'planned_transport_id':self.tc_transport_id.id,'planned_driver_id':self.tc_driver_id.id,
               'planned_vehicle_id':self.tc_vehicle_id.id,'planned_locality':code,'departure_date':self.start_date,
               'departure_end':self.end_date,'planned_origin':self.origin.strip(),'planned_reason':self.reason.strip(),
               'planned_route':self.route or False,'transport_saved':True}
         for d in docs:
             d.sudo().write(vals)
-            d._event('Transporte guardado / salida programada: %s; localidad %s (sin emitir guía)'%(self.start_date,code))
+            d._event('Transporte guardado para %s, localidad %s'%(self.start_date,code))
 
     def action_save_transport(self):
         docs,code=self._check_local_transport()
@@ -87,15 +89,14 @@ class TransportWorkflow(models.TransientModel):
     def action_queue(self):
         docs,code=self._check_local_transport()
         if self.start_date>local_today():
-            raise UserError(_('La salida está programada para una fecha futura. Guarde el transporte y confirme el día de salida.'))
+            raise UserError(_('La salida está programada para una fecha futura. Guarde la programación y genere la guía el día de salida.'))
+        generated = docs.filtered('numbered_in_odoo')
+        if generated:
+            if len(generated) == len(docs):
+                return self._generated_window(docs)
+            raise UserError(_('Hay salidas que ya tienen guía. Seleccione solo las que faltan por generar.'))
         self._check_subdispatch_queue(docs)
-        self._save_transport(docs,code)
-        # Existing final gate, locality validation, frozen payload and ERP queue.
-        # Any exception rolls back the local changes made in this transaction.
-        result=super().action_queue()
-        if self.individual_dispatch_id:
-            return self.individual_dispatch_id.action_form()
-        return result
+        return self._generate_batch(docs,code)
 
 
 class PickSchedule(models.TransientModel):

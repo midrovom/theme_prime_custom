@@ -64,11 +64,20 @@ class LocalPreparationTests(unittest.TestCase):
                 s=src(file,cls,name)
                 for forbidden in ('._request(', '._cfg(', '._verify_serial(', 'live=True','verify_serials=True'):
                     self.assertNotIn(forbidden,s,(file,name,forbidden))
-    def test_final_queue_checks_services_before_batch_and_live_before_reserve(self):
-        s=src('wizard/operations.py','BatchWizard','action_queue')
-        self.assertLess(s.index('._check_final_services('),s.index('._locality('));self.assertLess(s.index('._check_final_services('),s.index("['radis.dispatch.batch'].sudo().create"))
+    def test_final_queue_checks_services_before_send_and_live_before_reserve(self):
+        s=src('models/numbered_guide.py','NumberedDispatch','action_send_generated')
+        self.assertLess(s.index('._check_final_services('),s.index("'state': 'queued'"))
+        self.assertIn('numbered=True',s)
         s=src('models/batch.py','DispatchProcessing','_process_step')
         self.assertLess(s.index('._check_final_services('),s.index('._refresh(complete=True, verify_serials=True, live=True)'));self.assertLess(s.index('._refresh(complete=True, verify_serials=True, live=True)'),s.index('._reserve()'))
-    def test_manual_locality_resolved_only_when_requested(self):
-        f=method('wizard/operations.py','BatchWizard','_locality',validated=lambda fn,value,*a:value,logic=NS(text=None,locality=None));req=Mock(return_value={'codigo':'001'});cfg=NS(_request=req,company_code='2');r=NS(locality_id=NS(code=False,__bool__=lambda:False),locality_code_input='001');r.locality_id=type('Empty',(),{'code':False,'__bool__':lambda self:False})();r._selected_locality_code=Mock(return_value='001')
-        self.assertEqual(f(r,cfg),{'codigo':'001'});req.assert_called_once_with('guias/ultima',{'localidad':'001'})
+    def test_manual_locality_resolved_by_get_when_requested(self):
+        f=method('wizard/operations.py','BatchWizard','action_last',SUP='supervisor',require=Mock(),open_wizard=lambda r:r)
+        cfg=NS(_request=Mock())
+        class Env(dict):
+            company='2'
+        env=Env({'radis.dispatch.config':NS(_locality_config=Mock(return_value=cfg))})
+        r=NS(env=env,ensure_one=Mock(),check_access=Mock(),_selected_locality_code=Mock(return_value='001'),
+             _fresh_locality=Mock())
+        self.assertIs(f(r),r)
+        r._fresh_locality.assert_called_once_with(cfg,'001')
+        cfg._request.assert_not_called()

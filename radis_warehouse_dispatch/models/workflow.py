@@ -33,6 +33,8 @@ class DispatchWorkflow(models.Model):
         self.ensure_one(); self._guard(supervisor=True); self._lock()
         if self.state != 'ready':
             raise UserError(_('Solo puede programar transporte de una salida por confirmar.'))
+        if self.numbered_in_odoo:
+            return self.action_form()
         wizard = self.env['radis.dispatch.batch.wizard'].create({
             'company_id':self.company_id.id, 'dispatch_ids':[fields.Command.set(self.ids)],
             'individual_dispatch_id':self.id,

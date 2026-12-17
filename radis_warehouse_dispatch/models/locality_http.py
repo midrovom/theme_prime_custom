@@ -25,7 +25,7 @@ def fetch_localities(get, url, end_point, registry, user_id, password, service=A
     target = request_url(url, end_point, registry, service)
     if not user_id or not password:
         raise ValueError('Configure usuario y contraseña del API.')
-    headers = {'Accept':'application/json', 'version':'1', 'framework':'PRUEBAS',
+    headers = {'Accept':'application/json', 'Cache-Control':'no-cache, no-store', 'version':'1', 'framework':'PRUEBAS',
                'userid':user_id, 'password':password, 'deviceid':'000000000000000', 'sessionid':'0'}
     result = get(target, headers=headers, timeout=60, allow_redirects=False)
     if result.status_code != 200:

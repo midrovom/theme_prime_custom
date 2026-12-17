@@ -24,3 +24,5 @@ from . import load_overview
 from . import desk
 
 from . import locality
+
+from . import numbered_guide

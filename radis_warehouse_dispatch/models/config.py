@@ -56,7 +56,7 @@ class ERPConfig(models.Model):
     api_despachos_estado = fields.Char('Estado despacho', default='radis_dispatch_estado', groups=ADM)
     api_guias_estado = fields.Char('Estado electrónico', default='radis_dispatch_guias_estado', groups=ADM)
     logistics_source = fields.Selection([('erp','Importación ERP (histórico)'),('dispatch','Despachos Odoo')], string='Origen de nuevas guías logísticas', default='erp', required=True, help='Active Despachos Odoo al realizar el corte operativo por compañía.')
-    api_enabled = fields.Boolean('Habilitar confirmación definitiva ERP (POST)', default=False, help='No se requiere para sincronizar, planificar, preparar o consolidar. Active después de validar los servicios definitivos.')
+    api_enabled = fields.Boolean('Habilitar confirmación definitiva ERP (POST)', default=False, help='La generación de guías en Odoo usa únicamente el GET de localidades. Active después de validar los servicios definitivos.')
     api_ready = fields.Boolean('Integración configurada', compute='_compute_api_ready', store=True)
     active = fields.Boolean(default=True)
     _sql_constraints = [('company_unique','unique(company_id)','Solo una configuración por empresa.')]
@@ -89,7 +89,7 @@ class ERPConfig(models.Model):
     def _for_company(self, company):
         cfg = self.sudo().search([('company_id','=',company.id),('active','=',True),('api_ready','=',True)],limit=1)
         if not cfg:
-            raise UserError(_('Para generar o confirmar guías, habilite y configure los servicios POST del ERP. La preparación local puede continuar.'))
+            raise UserError(_('Configure los servicios POST para enviar al ERP. Puede generar guías en Odoo con el GET de localidades.'))
         return cfg
 
     def _api_record(self, endpoint):
@@ -116,11 +116,13 @@ class ERPConfig(models.Model):
             raise UserError(_('El adaptador POST call_api no está disponible en API Administrator. Configure la integración definitiva; la preparación local permanece guardada.'))
         return method
 
-    def _check_final_services(self, requires_serial=False):
+    def _check_final_services(self, requires_serial=False, numbered=False):
         self.ensure_one()
         if not self.api_ready:
-            raise UserError(_('Habilite los POST del ERP antes de generar guías.'))
+            raise UserError(_('Habilite los servicios POST para registrar el despacho en RADIS.'))
         endpoints=['facturas/detalle','guias/ultima','guias/reservar','despachos/confirmar','despachos/estado']
+        if numbered:
+            endpoints=['facturas/detalle','despachos/confirmar','despachos/estado']
         if requires_serial:
             endpoints.append('series/validar')
         for endpoint in endpoints:
@@ -153,14 +155,14 @@ class ERPConfig(models.Model):
         require(self.env, ADM)
         self.ensure_one(); self.check_access('read')
         for endpoint in api_contract.DEFAULT_NAMES:
-            if endpoint=='localidades':
+            if endpoint=='localidades' or endpoint in ('guias/ultima','guias/reservar'):
                 continue  # GET catalogue is independent of definitive POST services.
             admin, name = self.sudo()._api_record(endpoint)
             try:
                 api_contract.call_kwargs(self._post_method(admin), self.company_id.id, self.payload_argument, {})
             except ValueError as exc:
                 raise UserError(str(exc)) from None
-        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'9 servicios POST activos y firma formal compatible; localidades se consulta por GET. Aún falta probar el envío real.','type':'success','sticky':False}}
+        return {'type':'ir.actions.client','tag':'display_notification','params':{'title':'API Administrator','message':'Servicios POST verificados para numeración en Odoo. Falta probar el envío real.','type':'success','sticky':False}}
 
     def action_test(self):
         require(self.env, ADM)

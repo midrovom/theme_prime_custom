@@ -1,6 +1,7 @@
 """Read-only ERP locality catalogue: complete snapshot, no sequence allocation."""
 import re
 from .logic import text
+from .guide_numbers import read_last
 
 MAX_ROWS = 10000
 
@@ -62,10 +63,15 @@ def snapshot(response):
         est = optional_value(row.get('establecimiento'), 'establecimiento', warnings, numeric=True)
         point = optional_value(row.get('punto_emision'), 'punto_emision', warnings, numeric=True)
         env = optional_value(row.get('ambiente'), 'ambiente', warnings)
-        # The request company scopes the catalogue. No issuer/sequence
-        # data from this read-only response is used to authorize a guide.
+        # A missing or invalid sequence must clear any previous value.
+        # Planning remains available even for rows not usable for numbering.
+        try:
+            last = read_last(row, est, point)
+        except ValueError as exc:
+            last = False
+            warnings.append('ultimo_secuencial inválido. %s' % exc)
         label = code + ' — ' + name + (' ('+est+'-'+point+')' if est and point else '')
         result.append(dict(code=code, name=label, locality_name=name, origin=address,
                            establishment=est, emission_point=point, environment=env or False,
-                           active=active, metadata_warning='; '.join(warnings) or False))
+                           last_sequence=last, active=active, metadata_warning='; '.join(warnings) or False))
     return result

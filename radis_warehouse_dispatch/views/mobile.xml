@@ -49,8 +49,8 @@
      <div class="radis_card_title"><field name="invoice_number"/></div><div class="fw-semibold text-break"><field name="customer_name"/></div>
      <div class="radis_card_meta"><field name="control_id"/> · <field name="invoice_date"/></div><div class="radis_card_meta"><field name="owner_id"/></div>
      <div class="radis_card_metric"><span>En esta salida</span><strong><field name="picked_summary" widget="radis_quantity_summary"/></strong></div>
-     <div class="radis_card_meta"><span>Pendiente ERP (registro)</span><field name="pending_summary" widget="radis_quantity_summary"/></div><div t-if="record.guide_number.raw_value" class="fw-semibold text-break">Guía <field name="guide_number"/></div><div t-if="record.electronic_state.raw_value" class="small">Estado electrónico: <field name="electronic_state"/></div>
-     <div t-if="record.departure_date.raw_value" class="radis_card_meta">Salida programada: <field name="departure_date"/></div><div class="radis_card_meta fw-semibold"><field name="departure_status"/> · Atraso salida: <field name="departure_overdue_days"/> días</div><div class="radis_card_meta">Antigüedad documento: <field name="document_age_days"/> días</div><button t-if="record.state.raw_value === 'ready'" name="action_transport" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-primary radis_touch mt-2" string="Programar / confirmar">Programar / confirmar</button><a type="open" role="button" string="Ver despacho" class="btn btn-outline-primary radis_touch mt-2">Ver despacho</a>
+     <div class="radis_card_meta"><span>Pendiente ERP (registro)</span><field name="pending_summary" widget="radis_quantity_summary"/></div><div t-if="record.guide_number.raw_value" class="fw-semibold text-break">Guía <field name="guide_number"/><div t-if="record.state.raw_value === 'ready'" class="text-primary small">Generada en Odoo · Por enviar</div></div><div t-if="record.electronic_state.raw_value" class="small">Estado electrónico: <field name="electronic_state"/></div>
+     <div t-if="record.departure_date.raw_value" class="radis_card_meta">Salida programada: <field name="departure_date"/></div><div class="radis_card_meta fw-semibold"><field name="departure_status"/> · Atraso salida: <field name="departure_overdue_days"/> días</div><div class="radis_card_meta">Antigüedad documento: <field name="document_age_days"/> días</div><button t-if="record.state.raw_value === 'ready' and !record.guide_number.raw_value" name="action_transport" type="object" groups="radis_warehouse_dispatch.group_supervisor" class="btn btn-primary radis_touch mt-2" string="Programar / generar guía">Programar / generar guía</button><a type="open" role="button" string="Ver despacho" class="btn btn-outline-primary radis_touch mt-2">Ver despacho</a>
     </t></templates>
    </kanban>
   </field>
@@ -58,11 +58,12 @@
  <record id="view_dispatch_batch_kanban" model="ir.ui.view">
   <field name="name">radis.dispatch.batch.kanban</field><field name="model">radis.dispatch.batch</field><field name="arch" type="xml">
    <kanban class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" groups_draggable="0" group_create="0" group_edit="0" group_delete="0">
-    <field name="error_count"/>
+    <field name="error_count"/><field name="local_count"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><span class="radis_card_label">LOTE</span><field name="state" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title"><field name="name"/></div><div class="fw-semibold"><field name="locality_name"/></div>
      <div class="radis_card_meta"><field name="carrier_label"/></div><div class="radis_card_meta"><field name="driver_label"/> · <field name="vehicle_label"/></div>
+     <div t-if="record.local_count.raw_value" class="text-primary fw-semibold">Guías por enviar · <field name="local_count"/></div>
      <div class="radis_card_metric"><span>Confirmados</span><strong><field name="confirmed_count"/> / <field name="total_count"/></strong></div>
      <div t-if="record.error_count.raw_value" class="text-danger fw-semibold"><field name="error_count"/> con error</div>
      <a type="open" role="button" string="Abrir lote" class="btn btn-outline-primary radis_touch mt-2">Abrir lote</a>

@@ -6,7 +6,7 @@ from .config import OP, SUP, require
 from . import logic
 
 ACTIVE = ('preparing','ready','queued','validated','review','reserved','uncertain','rejected')
-STATES = [('preparing','En preparación'),('ready','Por confirmar'),('queued','En cola'),('validated','Validado para reservar'),('review','Revisar antes de reservar'),('reserved','Guía reservada'),('uncertain','Resultado pendiente / error'),('rejected','Rechazado por ERP'),('confirmed','Confirmado'),('cancelled','Cancelado')]
+STATES = [('preparing','En preparación'),('ready','Por confirmar'),('queued','En cola'),('validated','Datos validados'),('review','Revisar antes de enviar'),('reserved','Guía reservada'),('uncertain','Resultado pendiente / error'),('rejected','Rechazado por ERP'),('confirmed','Confirmado'),('cancelled','Cancelado')]
 
 
 def validated(fn,*args,**kwargs):
@@ -48,6 +48,9 @@ class Dispatch(models.Model):
     total_picked = fields.Float('Unidades recogidas',digits=(18,6),compute='_totals',store=True)
     total_pending = fields.Float('Pendiente ERP (última consulta)',digits=(18,6),compute='_totals',store=True)
     batch_id = fields.Many2one('radis.dispatch.batch',string='Lote',ondelete='restrict',index=True)
+    numbered_in_odoo = fields.Boolean('Guía generada en Odoo', default=False, copy=False, readonly=True)
+    numbering_series = fields.Char('Serie de emisión', readonly=True, copy=False)
+    numbering_sequence = fields.Integer('Secuencial Odoo', readonly=True, copy=False)
     guide_number = fields.Char('Número guía',copy=False,index=True)
     access_key = fields.Char('Clave de acceso',copy=False,index=True)
     reservation = fields.Char('Reserva ERP',copy=False)
@@ -59,9 +62,15 @@ class Dispatch(models.Model):
     erp_result = fields.Json('Respuesta ERP',copy=False,groups=SUP)
     attempts = fields.Integer('Intentos',default=0)
     retry_at = fields.Datetime('Próxima verificación',index=True)
-    _sql_constraints = [('uid_unique','unique(uid)','ID integración duplicado.'),('key_unique','unique(access_key)','Clave de acceso repetida.')]
+    _sql_constraints = [
+        ('numbering_unique','unique(numbering_series,numbering_sequence)','El número de guía ya fue asignado en esta serie.'),
+        ('uid_unique','unique(uid)','ID integración duplicado.'),('key_unique','unique(access_key)','Clave de acceso repetida.')]
 
     def init(self):
+        self.env.cr.execute('''CREATE TABLE IF NOT EXISTS radis_dispatch_guide_counter (
+            series VARCHAR(32) PRIMARY KEY,
+            last_number INTEGER NOT NULL CHECK(last_number BETWEEN 0 AND 999999999)
+        )''')
         self.env.cr.execute("""CREATE UNIQUE INDEX IF NOT EXISTS radis_dispatch_exclusive_invoice_uq
             ON radis_dispatch(company_id,control_id,document_id)
             WHERE state IN ('preparing','ready','queued','validated','review','reserved','uncertain','rejected')
@@ -219,6 +228,8 @@ class Dispatch(models.Model):
 
     def action_reopen(self):
         self._guard(owner=True); self._lock()
+        if self.numbered_in_odoo:
+            raise UserError(_('Una salida con guía numerada no se puede reabrir. Revise la guía con el supervisor.'))
         if self.state!='ready':
             raise UserError(_('Solo puede reabrir un despacho por confirmar.'))
         self.sudo().write({'state':'preparing','ready_at':False})
@@ -236,6 +247,8 @@ class Dispatch(models.Model):
 
     def action_cancel(self):
         self._guard(owner=not self.env.user.has_group(SUP)); self._lock()
+        if self.numbered_in_odoo:
+            raise UserError(_('Utilice Descartar guía local para conservar el número en el historial.'))
         if self.state not in ('preparing','ready'):
             raise UserError(_('No puede cancelar después de solicitar una guía.'))
         self.sudo().write({'state':'cancelled'})

@@ -1,3 +1,7 @@
+# R1.24 · Numeración exclusiva de Odoo
+
+Para nuevas guías aplique [el contrato de R1.24](R1_24_GUIAS_ODOO.md). Odoo obtiene `ultimo_secuencial` de `GET getlocalidades/{empresa}`, asigna y conserva los números por serie. Omite la reserva ERP y envía `guia_remision.numeracion` igual a `"odoo"` en lugar del campo `reserva`. El ejemplo de las secciones 5 a 7 corresponde al contrato histórico. Los servicios de detalle, series, confirmación y consulta conservan las demás comprobaciones.
+
 # Contrato propuesto ERP ↔ RADIS Despachos R1.2
 
 **No son servicios existentes verificados del ERP Transcash.** Son los servicios propuestos para el addon. La integración reutiliza `api.administrator` tal como lo hace `transcash_guias_api`: selección por `name`, `type`, `status='A'` y `company_id`, y llamada a `call_api` con `method` y `company_id`. Las URL, autenticación y transporte se configuran allí, no en Despachos. Los nombres son configurables y las rutas HTTP que aparecen abajo son sugerencias para el servidor ERP. Se conserva el contrato POST JSON de R1.0; no se reutiliza `getguiaslogistica` para operaciones de escritura.
@@ -80,7 +84,7 @@ Verificar pertenencia, estado físico y disponibilidad para despacho de esa fact
 
 ## 5. Localidades y último secuencial
 
-Listado anterior (POST) sustituido por `GET getlocalidades/{empresa}` en R1.23. La localidad seleccionada no reserva secuencial. La consulta definitiva siguiente se conserva sin cambios.
+Listado anterior (POST) sustituido por `GET getlocalidades/{empresa}` en R1.23. La localidad seleccionada no reserva secuencial. La consulta POST de esta sección corresponde al flujo anterior a R1.24.
 
 `POST /guias/ultima` solicitud `{"empresa":"TRANSCASH","localidad":"L001"}` → objeto directo:
 
@@ -90,7 +94,7 @@ Listado anterior (POST) sustituido por `GET getlocalidades/{empresa}` en R1.23. 
 
 Ambiente `1` pruebas, `2` producción. Si no hay guía previa, `000000000`. La consulta no reserva nada. El ERP centraliza el contador real por emisor/ambiente/establecimiento/punto de emisión (y tipo documento 06), incluso si varias localidades comparten serie. No utilizar `MAX()+1` sin bloqueo.
 
-## 6. Reserva idempotente de guía (obligatoria)
+## 6. Reserva idempotente de guía para lotes históricos
 
 `POST /guias/reservar`
 

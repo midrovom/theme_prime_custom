@@ -203,8 +203,10 @@ class PickOrder(models.Model):
         return round(sum(self.env['radis.pick.release'].sudo().search([
             ('task_id.order_line_id','=',line.id),('dispatch_id.state','=','ready'),('restored','=',False)]).mapped('quantity')),6)
 
-    def _check_cached(self,line,new_prepared=0):
-        data=self._cached_detail(); by={x['linea_id']:x for x in data['productos']}; latest=by.get(line.line_key,{})
+    def _check_cached(self,line,new_prepared=0,by=None):
+        if by is None:
+            by={x['linea_id']:x for x in self._cached_detail()['productos']}
+        latest=by.get(line.line_key,{})
         if latest.get('sku')!=line.sku or latest.get('unidad')!=line.unit or latest.get('requiere_serie')!=line.requires_serial:
             raise UserError(_('La línea cambió en la última sincronización ERP.'))
         # The last pointer is not the only reservation. Count every ready sibling.

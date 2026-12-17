@@ -30,7 +30,7 @@ class Batch(models.Model):
     locality_name=fields.Char('Localidad',required=True)
     establishment=fields.Char('Establecimiento',required=True)
     emission_point=fields.Char('Punto emisión',required=True)
-    last_sequence=fields.Char('Última guía consultada')
+    last_sequence=fields.Char('Último secuencial ERP al generar')
     issue_date=fields.Date('Fecha emisión',required=True)
     start_date=fields.Date('Inicio traslado',required=True)
     end_date=fields.Date('Fin traslado',required=True)
@@ -42,7 +42,7 @@ class Batch(models.Model):
     total_count=fields.Integer('Despachos',compute='_counts')
     confirmed_count=fields.Integer('Confirmados',compute='_counts')
     error_count=fields.Integer('Errores',compute='_counts')
-    state=fields.Selection([('processing','Procesando'),('partial','Confirmado parcialmente'),('attention','Requiere atención'),('done','Confirmado'),('cancelled','Cerrado sin confirmaciones')],compute='_counts',string='Estado')
+    state=fields.Selection([('local','Guías por enviar'),('processing','Procesando'),('partial','Confirmado parcialmente'),('attention','Requiere atención'),('done','Confirmado'),('cancelled','Cerrado sin confirmaciones')],compute='_counts',string='Estado')
 
     @api.depends('frozen')
     def _transport_labels(self):
@@ -72,6 +72,7 @@ class Batch(models.Model):
             b.confirmed_count=states.count('confirmed'); b.error_count=states.count('uncertain')+states.count('rejected')+states.count('review')
             if states and all(s=='confirmed' for s in states): b.state='done'
             elif any(s in ('queued','validated','reserved') for s in states): b.state='processing'
+            elif 'ready' in states and not b.error_count: b.state='local'
             elif b.confirmed_count: b.state='partial'
             elif states and all(s=='cancelled' for s in states): b.state='cancelled'
             else: b.state='attention'
@@ -122,6 +123,8 @@ class DispatchProcessing(models.Model):
 
     def _reserve(self):
         self.ensure_one()
+        if self.numbered_in_odoo:
+            raise UserError(_('Esta guía ya fue numerada en Odoo. No se puede reservar otro número.'))
         batch=self.batch_id; snapshot=batch.frozen['localidad']
         result=self._cfg()._request('guias/reservar',{'localidad':snapshot['codigo'],'idempotencia':self.uid,'cantidad':1,'fecha_emision':fields.Date.to_string(batch.issue_date),
             'establecimiento':snapshot['establecimiento'],'punto_emision':snapshot['punto_emision'],'ambiente':snapshot['ambiente'],'ruc':snapshot['ruc']})
@@ -143,6 +146,12 @@ class DispatchProcessing(models.Model):
             raise UserError(_('Respuesta de despacho sin identidad de integración coincidente.'))
         state=response.get('estado')
         if state=='confirmed':
+            if self.numbered_in_odoo:
+                self._check_frozen_number()
+                if (response.get('numero',self.guide_number)!=self.guide_number or
+                    response.get('numero_guia',self.guide_number)!=self.guide_number or
+                    response.get('secuencial',self.guide_number[-9:])!=self.guide_number[-9:]):
+                    raise UserError(_('RADIS devolvió un número diferente. Se conserva la guía de Odoo.'))
             if response.get('clave_acceso')!=self.access_key or not self.access_key:
                 raise UserError(_('Clave de acceso no coincide en la confirmación ERP.'))
             erp_id=validated(logic.text,response.get('despacho_erp'),'despacho_erp',160)
@@ -158,9 +167,9 @@ class DispatchProcessing(models.Model):
             self.line_ids.serial_ids.write({'active_hold':False})
             self._event('Despacho registrado por ERP: '+erp_id)
             return True
-        if state=='rejected' and response.get('definitivo') is True and response.get('sin_registro') is True and response.get('reserva_retirada') is True:
+        if state=='rejected' and response.get('definitivo') is True and response.get('sin_registro') is True and (self.numbered_in_odoo or response.get('reserva_retirada') is True):
             self.write({'state':'rejected','erp_result':response,'last_error':str(response.get('mensaje') or 'Rechazo definitivo ERP')[:1000],'retry_at':False})
-            self._event('ERP confirmó rechazo definitivo sin registro y reserva retirada')
+            self._event('ERP confirmó rechazo definitivo sin registro')
             return True
         if state=='not_found':
             return False
@@ -175,7 +184,9 @@ class DispatchProcessing(models.Model):
         if self.state=='queued':
             try:
                 with self.env.cr.savepoint():
-                    self._cfg()._check_final_services(any(l.requires_serial and l.picked for l in self.line_ids))
+                    self._cfg()._check_final_services(any(l.requires_serial and l.picked for l in self.line_ids), numbered=self.numbered_in_odoo)
+                    if self.numbered_in_odoo:
+                        self._check_frozen_number()
                     detail=self._refresh(complete=True,verify_serials=True,live=True)
                     if (not self.invoice_key or detail['numero_factura']!=self.invoice_number or
                         detail['cliente']['identificacion']!=self.customer_id_number or
@@ -186,21 +197,23 @@ class DispatchProcessing(models.Model):
                         self._check_local_detail(detail)
                         self._prepare_local_identity()
                         self._prepare_local_transport()
-                    if self.batch_id.start_date < fields.Date.context_today(self.with_context(tz='America/Guayaquil')):
+                    if not self.numbered_in_odoo and self.batch_id.start_date < fields.Date.context_today(self.with_context(tz='America/Guayaquil')):
                         raise UserError(_('Fecha de inicio vencida; genere un nuevo lote.'))
                     self.write({'state':'validated','last_error':False,'retry_at':False})
-                    self._event('Saldo verificado antes de reserva')
+                    self._event('Saldo verificado antes de confirmar la guía')
             except UserError as e:
                 self.invalidate_recordset()
                 self.write({'state':'review','last_error':str(e)[:1500],'retry_at':False})
-                self._event('Revisión requerida; aún no se solicitó reserva')
+                self._event('Revisión requerida antes de confirmar')
             return
         try:
             with self.env.cr.savepoint():
-                if not self.reservation:
+                if not self.reservation and not self.numbered_in_odoo:
                     # Idempotent reservation. Freeze key in DB before first confirm call.
                     self._reserve()
                 else:
+                    if self.numbered_in_odoo:
+                        self._check_frozen_number()
                     if self.state=='uncertain':
                         status=self._cfg()._request('despachos/estado',{'idempotencia':self.uid})
                         if self._accept_result(status): return
@@ -231,7 +244,8 @@ class DispatchProcessing(models.Model):
 
     def action_close_rejected(self):
         self._guard(supervisor=True); self._lock()
-        if self.state!='rejected' or not all(self.sudo().erp_result.get(k) is True for k in ('definitivo','sin_registro','reserva_retirada')):
+        guarantees = ('definitivo','sin_registro') if self.numbered_in_odoo else ('definitivo','sin_registro','reserva_retirada')
+        if self.state!='rejected' or not all(self.sudo().erp_result.get(k) is True for k in guarantees):
             raise UserError(_('No existe garantía ERP de rechazo sin registro.'))
         self.sudo().write({'state':'cancelled'})
         self.line_ids.serial_ids.sudo().write({'active_hold':False})

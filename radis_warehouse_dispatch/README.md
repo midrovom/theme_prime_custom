@@ -1,3 +1,7 @@
+# R1.24 · Generar guías en Odoo
+
+El procedimiento vigente está en [Guías numeradas en Odoo](R1_24_GUIAS_ODOO.md). El GET de localidades proporciona `ultimo_secuencial`. Solo se requieren los POST para el registro en RADIS y las consultas posteriores. Las secciones anteriores describen versiones históricas.
+
 # R1.5.2 — Preparación local sin POST
 
 Ver `OPERACION_LOCAL_R1_5_2.md` para el flujo vigente. La preparación usa el snapshot GET y la validación en tiempo real se exige antes de reservar/confirmar. Esta sección prevalece sobre las referencias anteriores a la obligatoriedad de POST durante picking.

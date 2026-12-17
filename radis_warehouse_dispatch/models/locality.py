@@ -22,6 +22,7 @@ class DispatchLocality(models.Model):
     establishment = fields.Char('Establecimiento')
     emission_point = fields.Char('Punto de emisión')
     environment = fields.Selection([('1','Pruebas'),('2','Producción')],string='Ambiente informado')
+    last_sequence = fields.Char('Último secuencial ERP', readonly=True, copy=False)
     metadata_warning = fields.Char('Observaciones de datos ERP',readonly=True)
     active = fields.Boolean(default=True,index=True)
     synced_at = fields.Datetime('Sincronizado',readonly=True)
