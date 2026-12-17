@@ -22,6 +22,7 @@ class DispatchLocality(models.Model):
     establishment = fields.Char('Establecimiento')
     emission_point = fields.Char('Punto de emisión')
     environment = fields.Selection([('1','Pruebas'),('2','Producción')],string='Ambiente informado')
+    metadata_warning = fields.Char('Observaciones de datos ERP',readonly=True)
     active = fields.Boolean(default=True,index=True)
     synced_at = fields.Datetime('Sincronizado',readonly=True)
     _sql_constraints = [('locality_scope_unique','unique(company_id,company_code,code)','Código de localidad duplicado para esta empresa ERP.')]
@@ -41,6 +42,7 @@ class LocalityConfig(models.Model):
     locality_last_sync = fields.Datetime('Última carga de localidades',readonly=True)
     locality_sync_registry = fields.Char('Empresa de última carga',readonly=True)
     locality_saved_count = fields.Integer('Localidades activas',readonly=True)
+    locality_warning_count = fields.Integer('Localidades con observaciones',readonly=True)
     locality_last_error = fields.Text('Último error de localidades',readonly=True)
 
     @api.model
@@ -92,7 +94,8 @@ class LocalityConfig(models.Model):
             keep |= record
         (existing-keep).filtered('active').write({'active':False})
         self.write({'locality_last_sync':now,'locality_sync_registry':registry,
-                    'locality_saved_count':sum(1 for r in rows if r['active']), 'locality_last_error':False})
+                    'locality_saved_count':sum(1 for r in rows if r['active']),
+                    'locality_warning_count':sum(1 for r in rows if r['metadata_warning']), 'locality_last_error':False})
         return True
 
     def action_sync_localities(self):
@@ -101,9 +104,12 @@ class LocalityConfig(models.Model):
         if self.company_id!=self.env.company:
             raise UserError(_('Seleccione la compañía activa.'))
         self.sudo()._sync_localities()
+        message=_('%s localidades activas sincronizadas.') % self.locality_saved_count
+        if self.locality_warning_count:
+            message+=_(' %s localidad(es) tienen datos opcionales inválidos. Revise Ver localidades.') % self.locality_warning_count
         return {'type':'ir.actions.client','tag':'display_notification','params':{'title':_('Localidades ERP'),
-                'message':_('%s localidades activas sincronizadas.') % self.locality_saved_count,
-                'type':'success','sticky':False,'next':{'type':'ir.actions.client','tag':'reload'}}}
+                'message':message,'type':'warning' if self.locality_warning_count else 'success',
+                'sticky':bool(self.locality_warning_count),'next':{'type':'ir.actions.client','tag':'reload'}}}
 
     def action_view_localities(self):
         require(self.env, ADM)

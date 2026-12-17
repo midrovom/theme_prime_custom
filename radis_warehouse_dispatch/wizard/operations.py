@@ -214,6 +214,8 @@ class BatchWizard(models.TransientModel):
             wizard.locality_catalog_ready=ready
             if ready:
                 wizard.locality_catalog_status=_('%s localidades activas · catálogo sincronizado') % cfg.locality_saved_count
+                if cfg.locality_warning_count:
+                    wizard.locality_catalog_status+=_(' · %s con observaciones') % cfg.locality_warning_count
             else:
                 wizard.locality_catalog_status=_('Sin catálogo sincronizado: consulte localidades ERP.')
 

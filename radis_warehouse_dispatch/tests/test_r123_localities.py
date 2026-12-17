@@ -36,10 +36,41 @@ class LocalityTests(unittest.TestCase):
     def test_reject_partial_duplicate_or_bad_codes(self):
         for payload in ({'success':True,'data':[]},dict(self.payload([]),total_registros=1),
                         dict(self.payload([]),success=False),self.payload([self.row(),self.row()]),
-                        self.payload([self.row(codigo=1)]),self.payload([self.row(punto_emision=5)]),
-                        self.payload([self.row(activo='N')]),self.payload([self.row(ambiente='3')])):
+                        self.payload([self.row(codigo=1)]),
+                        self.payload([self.row(activo='N')])):
             with self.subTest(payload=payload),self.assertRaises(ValueError):
                 contract.snapshot(payload)
+
+    def test_cba_exact_and_fixed_width_numeric_metadata(self):
+        cba={'codigo':'CBA','nombre':'001-001 Transcash Av. Machala',
+             'direccion':'Av. Machala y Clemente Ballen','establecimiento':'001',
+             'punto_emision':'001','ambiente':'2','activo':True}
+        rows=contract.snapshot(self.payload([cba,self.row(codigo='PAD',establecimiento='  001  ',punto_emision=5,ambiente=2),
+                         self.row(codigo='SHORT',establecimiento='7',punto_emision='02',ambiente=' 2 ')]))
+        self.assertEqual([(r['establishment'],r['emission_point'],r['environment']) for r in rows],
+                         [('001','001','2'),('001','005','2'),('007','002','2')])
+        self.assertFalse(any(r['metadata_warning'] for r in rows))
+
+    def test_invalid_optional_metadata_does_not_reject_other_rows(self):
+        rows=contract.snapshot(self.payload([self.row(),self.row(codigo='OTHER',establecimiento='ABC',
+                punto_emision='1000',ambiente='3',direccion='   '),self.row(codigo='EMPTY',establecimiento=None,punto_emision=' ',ambiente=None)]))
+        self.assertEqual(len(rows),3)
+        self.assertFalse(rows[0]['metadata_warning'])
+        self.assertEqual(rows[1]['establishment'],'')
+        self.assertEqual(rows[1]['emission_point'],'')
+        self.assertFalse(rows[1]['environment'])
+        self.assertIn('establecimiento inválido',rows[1]['metadata_warning'])
+        self.assertIn('punto_emision inválido',rows[1]['metadata_warning'])
+        self.assertFalse(rows[2]['metadata_warning'])
+        self.assertTrue(rows[1]['active'])
+
+    def test_required_errors_identify_row_or_code(self):
+        with self.assertRaisesRegex(ValueError,'Fila 2'):
+            contract.snapshot(self.payload([self.row(),self.row(codigo='')]))
+        with self.assertRaisesRegex(ValueError,'Localidad XYZ'):
+            contract.snapshot(self.payload([self.row(codigo='XYZ',nombre='')]))
+        with self.assertRaisesRegex(ValueError,'duplicado: 001'):
+            contract.snapshot(self.payload([self.row(),self.row()]))
 
     def test_get_url_and_headers(self):
         base='https://erp.example/api/'

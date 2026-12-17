@@ -1,6 +1,6 @@
 # R1.23 — Localidades de emisión de guías (GET)
 
-Versión Odoo 18: 18.0.1.23.0. Base: R1.22.1. 
+Versión inicial Odoo 18: 18.0.1.23.0. Base: R1.22.1. Para la tolerancia de formatos opcionales desde R1.23.1 consulte R1_23_1_FIX_LOCALIDADES.md. 
 **Contrato propuesto, no verificado contra un servicio RADIS real.** El servicio debe construirse o adaptarse de acuerdo con la estructura real del ERP. No se requieren credenciales nuevas dentro del módulo de despachos.
 
 ## 1. Servicio de consulta de RADIS
