@@ -6,7 +6,7 @@ import tempfile
 import threading
 import unittest
 from concurrent.futures import ThreadPoolExecutor
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from datetime import date, datetime, timedelta
 from pathlib import Path
 from types import SimpleNamespace as NS
@@ -42,7 +42,28 @@ def row(**values):
     return NS(id=3,company_id=COMPANY,company_code='002', **data)
 
 
+class AccessError(UserError): pass
+class MissingError(UserError): pass
+
+
 class DB:
+    @contextmanager
+    def savepoint(self):
+        if not self.db.in_transaction:
+            self.db.execute('BEGIN')
+        self.db.execute('SAVEPOINT per_output')
+        undo = [(d, vars(d).copy()) for d in getattr(self,'outputs',[])]
+        try:
+            yield
+        except Exception:
+            self.db.execute('ROLLBACK TO per_output')
+            for d,prev in undo:
+                vars(d).clear()
+                vars(d).update(prev)
+            raise
+        finally:
+            self.db.execute('RELEASE per_output')
+
     def __init__(self,path=':memory:',setup=True):
         self.db=sqlite3.connect(path,timeout=10)
         self.db.create_function('GREATEST',-1,max)
@@ -65,6 +86,13 @@ class Env(dict):
 
 
 class Rows(list):
+    @property
+    def ids(self):
+        return [x.id for x in self]
+
+    def exists(self):
+        return self
+
     def filtered(self,key):
         return Rows(x for x in self if (getattr(x,key) if isinstance(key,str) else key(x)))
 
@@ -178,6 +206,7 @@ class TestWorkflow(unittest.TestCase):
         self.log=[]
         self.env=Env()
         self.env.cr=self.cr
+        self.env.ref=lambda name:NS(id=7)
         self.old=row(ultimo_secuencial=10)
         self.rows=LocalRows([self.old])
         self.env['radis.dispatch.locality']=NS(_active_catalog=lambda company,code:self.rows, search=lambda domain:self.rows)
@@ -189,15 +218,21 @@ class TestWorkflow(unittest.TestCase):
                       tc_driver_id=NS(id=4,name='Chofer',identification='0900000000'),
                       tc_vehicle_id=NS(id=5,plate='GXX0001'),start_date=DATE,end_date=DATE,
                       reason='Venta',route='GYE',_generated_window=lambda docs:docs,
+                      _check_subdispatch_queue=Mock(),individual_dispatch_id=False,
                       _save_transport=lambda docs,code:self.log.append('transport'))
         self.cfg=NS(company_id=COMPANY,company_code='002',_sync_localities=Mock(side_effect=self.refresh),api_ready=False,
                     _request=Mock(side_effect=AssertionError('unexpected POST')))
         self.env['radis.dispatch.config']=NS(_locality_config=lambda c:self.cfg)
         self.w._fresh_locality=lambda cfg,code:self.fresh(self.w,cfg,code)
         self.env['ir.sequence']=Record(next_by_code=lambda code:'L01')
-        self.env['radis.dispatch.batch']=Record(create=lambda values:Record(id=14,**values))
-        self.fields=NS(Date=NS(to_string=lambda d:d.isoformat()),Command=NS(set=lambda ids:list(ids)))
+        self.env['radis.dispatch.batch']=Record(create=Mock(side_effect=lambda values:Record(id=14,**values)))
+        self.fields=NS(Date=NS(to_string=lambda d:d.isoformat()),Command=NS(set=lambda ids:list(ids),clear=lambda:[]))
+        create=method(WIZ,'BatchWizard','_new_guide_batch',fields=self.fields)
+        self.w._new_guide_batch=lambda *args:create(self.w,*args)
+        result=method(WIZ,'BatchWizard','_guide_result',fields=self.fields,open_wizard=lambda w:{'target':'new'})
+        self.w._guide_result=lambda *args:result(self.w,*args)
         self.generate=method(WIZ,'BatchWizard','_generate_batch',logic=logic,validated=validated,
+                             AccessError=AccessError, MissingError=MissingError,
                              datetime=FixedDate,ZoneInfo=ZoneInfo,fields=self.fields)
         self.assign=method(GUIDE,'NumberedDispatch','_number_guide',logic=logic,validated=validated,guide_numbers=numbers,fields=self.fields)
         self.check=method(GUIDE,'NumberedDispatch','_check_frozen_number',validated=validated,guide_numbers=numbers,logic=logic)
@@ -206,11 +241,14 @@ class TestWorkflow(unittest.TestCase):
         self.log.append('GET')
         self.rows[:]=[row(ultimo_secuencial='000012580')]
 
-    def setup_docs(self):
+    def setup_docs(self,count=2):
         docs=Rows()
         docs.control_id=NS(ids=[2])
-        for i in (1,2):
-            d=Record(env=self.env, uid='id-%d'%i, name='D%s'%i, customer_name='Cliente',
+        self.cr.outputs=docs
+        for i in range(1,count+1):
+            d=Record(id=i, company_id=COMPANY, control_id=NS(id=2,code='CDT'), document_id=str(40000+i),
+                     numbered_in_odoo=False, last_error=False, guide_number=False, access_key=False,
+                     batch_id=False, _guard=Mock(), env=self.env, uid='id-%d'%i, name='D%s'%i, customer_name='Cliente',
                      customer_id_number='0900000000', invoice_number='F%d'%i, invoice_date=DATE,
                      invoice_key='1'*49, destination='Guayaquil', owner_id=NS(login='usuario'),
                      _check_before_numbering=lambda cfg:self.log.append('validated'),
@@ -221,9 +259,10 @@ class TestWorkflow(unittest.TestCase):
                 d.batch_id=batch
             d._number_guide=n_guide
             docs.append(d)
-        def allocate(loc,count):
+        docs._starting_guide_floor=Mock(return_value=0)
+        def allocate(loc,count,floor=None):
             self.log.append('allocate')
-            return numbers.allocate(self.cr,loc,0,count)
+            return numbers.allocate(self.cr,loc,floor,count)
         docs._allocate_guide_numbers=allocate
         return docs
 
@@ -231,7 +270,7 @@ class TestWorkflow(unittest.TestCase):
         docs=self.setup_docs()
         self.assertEqual(self.old.last_sequence,'000000010')
         self.generate(self.w,docs,'CBA')
-        self.assertEqual(self.log,['validated','validated','GET','allocate','transport'])
+        self.assertEqual(self.log,['validated','validated','GET','allocate','transport','allocate','transport'])
         self.cfg._sync_localities.assert_called_once()
         self.cfg._request.assert_not_called()
         self.assertEqual(self.w.last_sequence,'001-001-000012580')
@@ -265,12 +304,20 @@ class TestWorkflow(unittest.TestCase):
             self.generate(self.w,self.setup_docs(),'CBA')
         self.assertNotIn('allocate',self.log)
 
-    def test_invalid_output_stops_before_numbering(self):
-        docs=self.setup_docs()
-        docs[1]._check_before_numbering=Mock(side_effect=UserError('saldo'))
-        with self.assertRaises(UserError): self.generate(self.w,docs,'CBA')
-        self.cfg._sync_localities.assert_not_called()
-        self.assertNotIn('allocate',self.log)
+    def test_invalid_output_is_reported_and_others_continue(self):
+        docs=self.setup_docs(3)
+        docs[1]._check_before_numbering=Mock(side_effect=UserError('sin saldo'))
+        action=self.generate(self.w,docs,'CBA')
+        self.assertEqual(action['views'],[[7,'form']])
+        self.cfg._sync_localities.assert_called_once()
+        self.assertEqual([d.guide_number for d in docs],['001-001-000012581',False,'001-001-000012582'])
+        self.assertIn('F2 · Cliente · CDT · D2',self.w.result_failures)
+        self.assertIn('sin saldo',self.w.result_failures)
+        self.assertEqual(self.w.retry_ids,[[2]])
+        self.assertEqual(self.w.result_batch_id,14)
+        self.assertEqual(docs[0].batch_id,docs[2].batch_id)
+        self.assertFalse(docs[1].batch_id)
+        self.assertIn('sin saldo',docs[1].last_error)
 
     def test_retry_generation_does_not_renumber(self):
         action=method('wizard/workflow.py','TransportWorkflow','action_queue',local_today=lambda:DATE)
@@ -281,8 +328,8 @@ class TestWorkflow(unittest.TestCase):
         self.assertIs(action(self.w),docs)
         self.w._generate_batch.assert_not_called()
         docs[1].numbered_in_odoo=False
-        with self.assertRaises(UserError): action(self.w)
-        self.w._generate_batch.assert_not_called()
+        action(self.w)
+        self.w._generate_batch.assert_called_once_with(docs,'CBA')
 
     def test_local_queue_never_calls_reservation_and_checks_status_on_retry(self):
         step=method(BATCH,'DispatchProcessing','_process_step',IntegrityError=RuntimeError,
@@ -438,3 +485,219 @@ class TestWorkflow(unittest.TestCase):
         docs[0].state='ready'
         docs[0].numbered_in_odoo=False
         with self.assertRaises(UserError):check(docs)
+
+    def test_source_missing_balance_names_erp_reference_and_warehouse(self):
+        detail=method('models/pending.py','PendingDocument','_detail_for')
+        control=Record(company_id=COMPANY,id=2,code='CDT',_dispatch_check=Mock())
+        model=Record(with_company=lambda company:Record(search=Mock(return_value=False)))
+        with self.assertRaisesRegex(UserError,'40351.*CDT.*saldo'):
+            detail(model,control,'40351')
+        control._dispatch_check.assert_called_once()
+
+    def test_first_and_last_missing_even_if_only_one_output_succeeds(self):
+        docs=self.setup_docs(3)
+        for d in (docs[0],docs[2]):
+            d._check_before_numbering=Mock(side_effect=UserError('Sin saldo en la última carga'))
+        self.generate(self.w,docs,'CBA')
+        self.assertEqual([d.guide_number for d in docs],[False,'001-001-000012581',False])
+        self.assertIn('F1 · Cliente · CDT · D1',self.w.result_failures)
+        self.assertIn('F3 · Cliente · CDT · D3',self.w.result_failures)
+        self.assertNotIn('F2',self.w.result_failures)
+        self.assertIn('Generadas 1',self.w.result_summary)
+        self.assertIn('Sin generar 2',self.w.result_summary)
+        self.assertEqual(self.w.retry_ids,[[1,3]])
+        self.cfg._sync_localities.assert_called_once()
+        docs._starting_guide_floor.assert_called_once()
+        self.env['radis.dispatch.batch'].create.assert_called_once()
+
+    def test_single_or_all_missing_never_create_empty_batch(self):
+        for count in (1,3):
+            docs=self.setup_docs(count)
+            for d in docs:
+                d._check_before_numbering=Mock(side_effect=UserError('Sin saldo'))
+            self.generate(self.w,docs,'CBA')
+            self.assertFalse(self.w.result_batch_id)
+            self.assertEqual(self.w.retry_ids,[docs.ids])
+            self.assertIn('Generadas 0',self.w.result_summary)
+            for d in docs:
+                self.assertIn(d.invoice_number,self.w.result_failures)
+                self.assertFalse(d.batch_id)
+                self.assertFalse(d.guide_number)
+                self.assertEqual(d.state,'ready')
+                d._event.assert_called_once()
+            docs._starting_guide_floor.assert_not_called()
+        self.cfg._sync_localities.assert_not_called()
+        self.env['radis.dispatch.batch'].create.assert_not_called()
+        self.assertNotIn('allocate',self.log)
+
+    def test_late_write_rollback_reuses_uncommitted_number_only(self):
+        docs=self.setup_docs(4)
+        self.w._save_transport=lambda d,code:d.write({'saved':True})
+        for d in (docs[0],docs[2]):
+            def failing(batch,frozen,n,d=d):
+                self.assign(d,batch,frozen,n)
+                raise UserError('Datos de la salida incompletos')
+            d._number_guide=failing
+        self.generate(self.w,docs,'CBA')
+        self.assertEqual([d.guide_number for d in docs],[False,'001-001-000012581',False,'001-001-000012582'])
+        self.assertEqual(self.w.retry_ids,[[1,3]])
+        self.assertEqual([getattr(d,'saved',False) for d in docs],[False,True,False,True])
+        self.assertFalse(docs[0].batch_id)
+        self.assertFalse(docs[2].access_key)
+        self.assertEqual(self.cr.db.execute('SELECT last_number FROM radis_dispatch_guide_counter').fetchone()[0],12582)
+        self.cfg._sync_localities.assert_called_once()
+
+    def test_existing_guides_and_duplicate_subdispatches_are_separate(self):
+        docs=self.setup_docs(5)
+        docs[0].numbered_in_odoo=True
+        docs[0].guide_number='001-001-000012111'
+        docs[0].state='confirmed'
+        docs[2].document_id=docs[1].document_id
+        docs[3].state='cancelled'
+        self.generate(self.w,docs,'CBA')
+        self.assertIn('Con guía previa 1',self.w.result_summary)
+        self.assertIn('Generadas 2',self.w.result_summary)
+        self.assertIn('Sin generar 2',self.w.result_summary)
+        self.assertIn(docs[0].guide_number,self.w.result_existing)
+        self.assertEqual([d.guide_number for d in docs],['001-001-000012111','001-001-000012581',False,False,'001-001-000012582'])
+        self.assertIn('F3',self.w.result_failures)
+        self.assertIn('F4',self.w.result_failures)
+        self.assertEqual(self.w.retry_ids,[[3]])
+        self.assertFalse(docs[3].last_error)
+
+    def test_subdispatch_blocker_is_scoped_to_one_document(self):
+        docs=self.setup_docs(2)
+        self.w._check_subdispatch_queue.side_effect=[UserError('Preparación abierta'),None]
+        self.generate(self.w,docs,'CBA')
+        self.assertIn('Preparación abierta',self.w.result_failures)
+        self.assertFalse(docs[0].guide_number)
+        self.assertEqual(docs[1].guide_number,'001-001-000012581')
+
+    def test_retry_excludes_newly_numbered_or_closed_rows_and_keeps_transport(self):
+        retry=method(WIZ,'BatchWizard','action_retry_unissued',require=Mock(),SUP='SUP',fields=self.fields,
+                     AccessError=AccessError,open_wizard=lambda w:w)
+        docs=self.setup_docs(3)
+        self.w.retry_ids=docs
+        self.w.check_access=Mock()
+        docs[0].numbered_in_odoo=True
+        docs[0].guide_number='001-001-000012111'
+        docs[2].state='cancelled'
+        self.assertIs(retry(self.w),self.w)
+        self.assertEqual(self.w.dispatch_ids,[[2]])
+        self.assertEqual(self.w.tc_transport_id.id,3)
+        self.assertEqual(self.w.tc_driver_id.id,4)
+        self.assertEqual(self.w.tc_vehicle_id.id,5)
+        self.assertEqual(self.w.erp_locality_id.code,'CBA')
+        self.assertFalse(self.w.result_failures)
+        for d in docs:d._guard.assert_called_once_with(supervisor=True)
+        self.cfg._sync_localities.assert_not_called()
+
+    def test_replay_complete_selection_only_processes_corrected_document(self):
+        docs=self.setup_docs(3)
+        docs[1]._check_before_numbering=Mock(side_effect=UserError('Sin saldo'))
+        self.generate(self.w,docs,'CBA')
+        self.cr.db.commit()
+        # Emulate the ORM dereferencing the M2O written by _fresh_locality on reload.
+        self.w.erp_locality_id=self.rows[0]
+        docs[1]._check_before_numbering=Mock()
+        self.generate(self.w,docs,'CBA')
+        self.assertEqual([d.guide_number for d in docs],['001-001-000012581','001-001-000012583','001-001-000012582'])
+        self.assertIn('Con guía previa 2',self.w.result_summary)
+        self.assertIn('Generadas 1',self.w.result_summary)
+        self.assertFalse(self.w.result_failures)
+        self.assertFalse(docs[1].last_error)
+        self.assertEqual(self.cfg._sync_localities.call_count,2)
+        self.assertEqual(self.log.count('allocate'),3)
+
+    def test_access_and_unknown_errors_are_not_ignored(self):
+        for exc in (AccessError('permiso'),MissingError('salida eliminada'),RuntimeError('error técnico')):
+            docs=self.setup_docs(2)
+            docs[1]._check_before_numbering=Mock(side_effect=exc)
+            with self.assertRaises(type(exc)):
+                self.generate(self.w,docs,'CBA')
+        self.cfg._sync_localities.assert_not_called()
+
+    def test_shared_counter_error_is_fatal(self):
+        docs=self.setup_docs()
+        docs._allocate_guide_numbers=Mock(side_effect=UserError('Serie agotada'))
+        with self.assertRaisesRegex(UserError,'Serie agotada'):
+            self.generate(self.w,docs,'CBA')
+        self.env['radis.dispatch.batch'].create.assert_not_called()
+
+    def test_result_view_is_explicit_and_has_clear_actions(self):
+        views=ET.parse(ROOT/'views/wizards.xml')
+        result=views.find(".//record[@id='view_batch_guide_result']")
+        self.assertGreater(int(result.find("field[@name='priority']").get('eval')),16)
+        self.assertIsNotNone(result.find(".//field[@name='result_failures']"))
+        self.assertIsNotNone(result.find(".//button[@name='action_view_generated']"))
+        self.assertIsNotNone(result.find(".//button[@name='action_retry_unissued']"))
+        self.assertIsNotNone(ET.parse(ROOT/'views/dispatch.xml').find(".//filter[@name='generation_issue']"))
+
+    def test_100_outputs_from_snapshot_through_numbering(self):
+        # Use the real detail, validation, balance refresh, payload and SQL-counter methods.
+        # The catalog, ERP snapshot, ORM records, and savepoints are local test doubles.
+        docs=self.setup_docs(100)
+        self.cfg.logistics_source='erp'
+        self.env['radis.dispatch.config']._pending_config=lambda company:self.cfg
+        pending=method('models/pending.py','PendingDocument','_detail_for')
+        detail=method('models/dispatch.py','Dispatch','_detail',validated=validated,logic=logic)
+        refresh=method('models/dispatch.py','Dispatch','_refresh',validated=validated,logic=logic)
+        before=method(GUIDE,'NumberedDispatch','_check_before_numbering',fields=self.fields)
+        def search(domain,limit):
+            doc_id=next(value for key,op,value in domain if key=='document_id')
+            i=int(doc_id)-40000
+            if i in (1,51,100):
+                return False
+            header=dict(linea_id='1',sku='A',descripcion='Producto A',unidad='unidad',
+                        requiere_serie=False,cantidad_documento=3,cantidad_despachada=0,cantidad_pendiente=3,
+                        numero_documento='F%d'%i,fecha=DATE.isoformat(),clave_documento='1'*49,
+                        destinatario='Cliente',identificacion='0900000000',direccion='Guayaquil')
+            return Record(line_ids=Record(mapped=lambda k:[header]))
+        catalog=Record(with_company=lambda c:Record(search=search))
+        catalog._detail_for=lambda control,doc:pending(catalog,control,doc)
+        self.env['radis.dispatch.pending.document']=catalog
+        for d in docs:
+            d.company_code='002'
+            d.control_id.company_id=COMPANY
+            d.control_id._dispatch_check=Mock()
+            d.pick_order_id=False
+            d._check_snapshot_after_exit=Mock()
+            d._detail=lambda live=False,d=d:detail(d,live)
+            d._refresh=lambda complete=False,d=d:refresh(d,complete)
+            d._check_before_numbering=lambda cfg,d=d:before(d,cfg)
+            d.line_ids=[Record(line_key='1',picked=3,sku='A',unit='unidad',requires_serial=False)]
+            d._picks=lambda:[dict(linea_id='1',sku='A',cantidad=3,unidad='unidad',serie=False,
+                                 requiere_serie=False,series=[])]
+        self.generate(self.w,docs,'CBA')
+        ok=[d for d in docs if d.guide_number]
+        self.assertEqual([d.numbering_sequence for d in ok],list(range(12581,12678)))
+        self.assertEqual(len({d.access_key for d in ok}),97)
+        self.assertEqual(self.w.retry_ids,[[1,51,100]])
+        self.assertIn('Generadas 97',self.w.result_summary)
+        self.assertIn('Sin generar 3',self.w.result_summary)
+        self.assertIn('F51 · Cliente · CDT · D51',self.w.result_failures)
+        self.assertIn('documento ERP 40051 de la bodega CDT',self.w.result_failures)
+        self.assertNotIn('F52 · Cliente',self.w.result_failures)
+        self.cfg._sync_localities.assert_called_once()
+        self.cfg._request.assert_not_called()
+        docs._starting_guide_floor.assert_called_once()
+        self.env['radis.dispatch.batch'].create.assert_called_once()
+
+    def test_all_late_rejections_leave_counter_empty(self):
+        docs=self.setup_docs()
+        for d in docs:
+            d._number_guide=Mock(side_effect=UserError('Inconsistencia en línea'))
+        self.generate(self.w,docs,'CBA')
+        self.assertFalse(self.w.result_batch_id)
+        self.assertEqual(self.w.retry_ids,[[1,2]])
+        self.assertEqual(self.cr.db.execute('SELECT count(*) FROM radis_dispatch_guide_counter').fetchone()[0],0)
+
+    def test_selected_warehouse_access_denial_stops_retry(self):
+        retry=method(WIZ,'BatchWizard','action_retry_unissued',require=Mock(),SUP='SUP',fields=self.fields,
+                     AccessError=AccessError,open_wizard=lambda w:w)
+        docs=self.setup_docs()
+        docs[1]._guard=Mock(side_effect=AccessError('denegado'))
+        self.w.retry_ids=docs
+        self.w.check_access=Mock()
+        with self.assertRaises(AccessError):retry(self.w)
+        self.cfg._sync_localities.assert_not_called()

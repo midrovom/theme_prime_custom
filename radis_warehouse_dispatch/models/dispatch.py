@@ -167,7 +167,7 @@ class Dispatch(models.Model):
             raise UserError(_('Sincronice documentos pendientes antes de preparar.'))
         if self.sudo().search_count([('company_id','=',control.company_id.id),('control_id','=',control.id),
                 ('document_id','=',doc),('state','=','confirmed'),('confirmed_at','>=',cfg.pending_last_sync)]):
-            raise UserError(_('Sincronice pendientes después de la última salida confirmada de este documento.'))
+            raise UserError(_('Sincronice Documentos pendientes después de la última salida confirmada del documento ERP %s, bodega %s.') % (doc,control.code))
 
     def _detail(self, live=False):
         self.ensure_one()

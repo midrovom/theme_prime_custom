@@ -42,7 +42,7 @@ class LocalPreparationTests(unittest.TestCase):
         with self.assertRaises(UserError): f(r,verify_serials=True)
         r._detail.assert_not_called()
     def test_stale_after_confirmed_exit(self):
-        f=method('models/dispatch.py','Dispatch','_check_snapshot_after_exit');q=Mock(return_value=1);r=NS(sudo=lambda:NS(search_count=q));control=NS(company_id=NS(id=2),id=8)
+        f=method('models/dispatch.py','Dispatch','_check_snapshot_after_exit');q=Mock(return_value=1);r=NS(sudo=lambda:NS(search_count=q));control=NS(company_id=NS(id=2),id=8,code='CDT')
         with self.assertRaises(UserError): f(r,NS(pending_last_sync='2026-12-14 10:00:00'),control,'01')
         self.assertIn(('confirmed_at','>=','2026-12-14 10:00:00'),q.call_args.args[0]);q.return_value=0;f(r,NS(pending_last_sync='2026-12-14 10:00:01'),control,'01')
     def test_final_gate_disabled_does_not_touch_api(self):

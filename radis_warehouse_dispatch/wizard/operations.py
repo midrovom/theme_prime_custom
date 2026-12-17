@@ -2,7 +2,7 @@ from datetime import datetime
 from zoneinfo import ZoneInfo
 from psycopg2 import IntegrityError
 from odoo import api, fields, models, _
-from odoo.exceptions import UserError, AccessError
+from odoo.exceptions import UserError, AccessError, MissingError
 from ..models.config import OP, SUP, require
 from ..models.dispatch import ACTIVE, validated
 from ..models import logic, guide_numbers
@@ -179,6 +179,12 @@ class BatchWizard(models.TransientModel):
     locality_catalog_status=fields.Char('Catálogo de localidades',compute='_compute_locality_catalog')
     locality_code_input=fields.Char('Código localidad ERP (manual)', help='Opcional: ingrese el código real si no ha consultado las localidades. Se valida con el ERP al generar el lote.')
     last_sequence=fields.Char('Última guía consultada',readonly=True)
+    result_summary=fields.Char('Resultado',readonly=True)
+    result_failures=fields.Text('Sin generar',readonly=True)
+    result_existing=fields.Text('Con guía previa',readonly=True)
+    result_batch_id=fields.Many2one('radis.dispatch.batch',readonly=True,ondelete='set null')
+    retry_ids=fields.Many2many('radis.dispatch','radis_dispatch_guide_retry_rel',
+                              'wizard_id','dispatch_id',string='Salidas por reintentar',readonly=True)
     number_preview=fields.Char('Próxima guía estimada',compute='_compute_number_preview')
     start_date=fields.Date('Inicio traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
     end_date=fields.Date('Fin traslado',default=lambda s:datetime.now(ZoneInfo('America/Guayaquil')).date(),required=True)
@@ -192,7 +198,10 @@ class BatchWizard(models.TransientModel):
         if 'dispatch_ids' in fields_list and self.env.context.get('active_model')=='radis.dispatch':
             require(self.env,SUP)
             docs=self.env['radis.dispatch'].browse(self.env.context.get('active_ids',[])).exists(); docs.check_access('read')
-            res['dispatch_ids']=[fields.Command.set(docs.filtered(lambda d:d.state=='ready' and d.company_id==self.env.company).ids)]
+            if any(d.company_id!=self.env.company for d in docs):
+                raise AccessError(_('Seleccione únicamente salidas de la empresa activa.'))
+            # Keep every selected document visible, including stale and already numbered rows.
+            res['dispatch_ids']=[fields.Command.set(docs.ids)]
         return res
 
     def _catalog_config(self):
@@ -357,7 +366,7 @@ class BatchWizard(models.TransientModel):
 
     @api.depends('erp_locality_id', 'erp_locality_id.last_sequence', 'erp_locality_id.establishment',
                  'erp_locality_id.emission_point', 'erp_locality_id.environment', 'company_id',
-                 'dispatch_ids', 'origin')
+                 'dispatch_ids', 'dispatch_ids.state', 'dispatch_ids.guide_number', 'origin')
     def _compute_number_preview(self):
         for w in self:
             w.number_preview = False
@@ -368,8 +377,11 @@ class BatchWizard(models.TransientModel):
             try:
                 loc = w._locality_data(local)
                 last = guide_numbers.floor_from_get(loc, self.env['radis.dispatch']._guide_floor(loc))
+                count = sum(d.state=='ready' and not d.guide_number for d in w.dispatch_ids)
+                if w.dispatch_ids and not count:
+                    continue
                 first = guide_numbers.formatted(loc, last+1)
-                end = guide_numbers.formatted(loc, last+max(1,len(w.dispatch_ids)))
+                end = guide_numbers.formatted(loc, last+max(1,count))
                 w.number_preview = first if first == end else _('%s a %s') % (first,end)
             except (UserError,ValueError) as exc:
                 w.number_preview = str(exc)
@@ -384,10 +396,32 @@ class BatchWizard(models.TransientModel):
         return open_wizard(self)
 
     def _generate_batch(self, docs, code):
-        """Only called after supervisor, company, warehouse and row locks."""
+        """The caller has checked access, taken the company mutex and locked the outputs."""
         cfg = self.env['radis.dispatch.config']._locality_config(self.env.company)
+        candidates, existing, failures = [], [], {}
         for d in docs:
-            d._check_before_numbering(cfg)
+            if d.guide_number and d.state not in ('cancelled','rejected'):
+                existing.append(d)
+                continue
+            if d.state != 'ready':
+                failures[d.id] = _('La salida ya no está por confirmar. Revise su estado actual.')
+                continue
+            try:
+                # _refresh updates cached balances. Roll them back if validation fails.
+                with self.env.cr.savepoint():
+                    self._check_subdispatch_queue(d)
+                    d._check_before_numbering(cfg)
+            except (AccessError, MissingError):
+                raise
+            except UserError as exc:
+                failures[d.id] = str(exc)
+            else:
+                candidates.append(d)
+
+        if not candidates:
+            return self._guide_result(docs, None, 0, failures, existing)
+
+        # A shared error must not be mistaken for a document rejection.
         transport = {'nombre':validated(logic.text,self.tc_transport_id.name,'transportista'),
                      'identificacion':validated(logic.text,self.tc_transport_id.ruc,'RUC del transportista')}
         driver = {'nombre':validated(logic.text,self.tc_driver_id.name,'chofer'),
@@ -397,24 +431,112 @@ class BatchWizard(models.TransientModel):
         issue = datetime.now(ZoneInfo('America/Guayaquil')).date()
         if issue != self.start_date:
             raise UserError(_('La fecha cambió. Revise la fecha de traslado antes de generar la guía.'))
-        numbers = docs._allocate_guide_numbers(loc,len(docs))
-        self._save_transport(docs,code)
         frozen = {'localidad':loc,'transportista':transport,'chofer':driver,'vehiculo':{'placa':plate},
                   'direccion_origen':self.origin.strip(),'fecha_inicio':fields.Date.to_string(self.start_date),
                   'fecha_fin':fields.Date.to_string(self.end_date),'motivo':self.reason.strip(),
                   'ruta':self.route or '','fecha_emision':fields.Date.to_string(issue)}
-        batch = self.env['radis.dispatch.batch'].sudo().create({
+        floor = docs._starting_guide_floor(loc)
+        batch = None
+        issued = {}
+        controls = set()
+        for d in candidates:
+            key = (d.company_id.id, d.control_id.id, d.document_id)
+            if key in issued:
+                failures[d.id] = _('Ya se generó la guía %s para otra salida del mismo documento y bodega. '
+                                   'Procese esta salida por separado.') % issued[key]
+                continue
+            document_step = False
+            try:
+                # Counter, transport and guide belong to the SAME savepoint.
+                # A failed write leaves the number free for the next eligible output.
+                with self.env.cr.savepoint():
+                    n = docs._allocate_guide_numbers(loc, 1, floor=floor)[0]
+                    current = batch or self._new_guide_batch(d, loc, frozen, issue)
+                    document_step = True
+                    self._save_transport(d, code)
+                    d._number_guide(current, frozen, n)
+            except (AccessError, MissingError):
+                raise
+            except UserError as exc:
+                if not document_step:
+                    raise  # Shared series, counter and batch errors are fatal.
+                failures[d.id] = str(exc)
+            else:
+                batch = current
+                issued[key] = d.guide_number
+                controls.add(d.control_id.id)
+        if batch and len(controls)>1:
+            batch.write({'control_ids':[fields.Command.set(sorted(controls))]})
+        if failures or existing:
+            return self._guide_result(docs, batch, len(issued), failures, existing)
+        return self._generated_window(docs)
+
+    def _new_guide_batch(self, d, loc, frozen, issue):
+        return self.env['radis.dispatch.batch'].sudo().create({
             'name':self.env['ir.sequence'].sudo().next_by_code('radis.dispatch.batch'),
-            'company_id':self.env.company.id,'control_ids':[fields.Command.set(docs.control_id.ids)],
+            'company_id':self.env.company.id,'control_ids':[fields.Command.set([d.control_id.id])],
             'tc_transport_id':self.tc_transport_id.id, 'tc_driver_id':self.tc_driver_id.id,
             'tc_vehicle_id':self.tc_vehicle_id.id, 'locality_code':loc['codigo'],'locality_name':loc['nombre'],
             'establishment':loc['establecimiento'],'emission_point':loc['punto_emision'],
             'last_sequence':loc['ultimo_secuencial'], 'issue_date':issue,'start_date':self.start_date,
             'end_date':self.end_date,'origin':self.origin.strip(),'reason':self.reason.strip(),
             'route':self.route,'frozen':frozen,'owner_id':self.env.uid})
-        for d,n in zip(docs,numbers):
-            d._number_guide(batch,frozen,n)
-        return self._generated_window(docs)
+
+    def _guide_result(self, docs, batch, count, failures, existing):
+        """Keep one readable report in the wizard and a trace on each failed output."""
+        def label(d):
+            return '%s · %s · %s · %s' % (d.invoice_number, d.customer_name, d.control_id.code, d.name)
+
+        details, retry = [], []
+        for d in docs:
+            if d.id not in failures:
+                continue
+            reason = failures[d.id]
+            details.append('%s\n%s' % (label(d), reason))
+            if d.state=='ready' and not (d.guide_number or d.batch_id or d.reservation or d.access_key):
+                retry.append(d.id)
+                message = _('Guía sin generar. %s') % reason
+                if d.last_error != message:
+                    d.sudo().write({'last_error':message})
+                    d._event(message)
+        summary = _('Seleccionadas %s · Generadas %s · Sin generar %s · Con guía previa %s') % (
+            len(docs), count, len(failures), len(existing))
+        self.write({'result_summary':summary, 'result_failures':'\n\n'.join(details) or False,
+                    'result_existing':'\n'.join('%s · %s' % (label(d),d.guide_number) for d in existing) or False,
+                    'result_batch_id':batch.id if batch else False,
+                    'retry_ids':[fields.Command.set(retry)]})
+        view = self.env.ref('radis_warehouse_dispatch.view_batch_guide_result')
+        return dict(open_wizard(self), name=_('Resultado de la generación'), views=[[view.id,'form']])
+
+    def action_view_generated(self):
+        self.ensure_one()
+        require(self.env,SUP)
+        self.check_access('read')
+        batch = self.result_batch_id.exists()
+        if not batch:
+            raise UserError(_('No hay guías nuevas para consultar.'))
+        batch._guard()
+        return self._generated_window(batch.dispatch_ids)
+
+    def action_retry_unissued(self):
+        """Review the same settings with only the remaining eligible outputs selected."""
+        self.ensure_one()
+        require(self.env,SUP)
+        self.check_access('write')
+        if self.company_id!=self.env.company:
+            raise AccessError(_('Seleccione la empresa original.'))
+        docs = self.retry_ids.exists()
+        for d in docs:
+            d._guard(supervisor=True)
+        remaining = docs.filtered(lambda d: d.state=='ready' and not (
+            d.guide_number or d.numbered_in_odoo or d.reservation or d.batch_id or d.access_key))
+        if not remaining:
+            raise UserError(_('Las salidas ya tienen guía o cambiaron de estado. Actualice Salidas por confirmar.'))
+        if self.individual_dispatch_id and remaining!=self.individual_dispatch_id:
+            raise AccessError(_('No puede cambiar la salida de un asistente individual.'))
+        self.write({'dispatch_ids':[fields.Command.set(remaining.ids)], 'retry_ids':[fields.Command.clear()],
+                    'result_batch_id':False,'result_summary':False,'result_failures':False,'result_existing':False})
+        return open_wizard(self)
 
     def _generated_window(self, docs):
         if len(docs)==1:

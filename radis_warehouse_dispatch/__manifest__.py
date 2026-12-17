@@ -1,7 +1,7 @@
 {
     'name': 'RADIS Warehouse - Despachos',
     'summary': 'Planificación y picking por sectores, consolidación y Logística',
-    'version': '18.0.1.24.0',
+    'version': '18.0.1.25.0',
     'category': 'Inventory/Inventory',
     'author': 'RADIS',
     'license': 'LGPL-3',

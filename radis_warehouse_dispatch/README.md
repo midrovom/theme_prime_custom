@@ -1,6 +1,10 @@
+# R1.25 · Generación de guías por documento
+
+Consulte [el flujo y la actualización de R1.25](R1_25_GENERACION_POR_DOCUMENTO.md). Los documentos sin saldo se muestran al final y el resto del lote continúa.
+
 # R1.24 · Generar guías en Odoo
 
-El procedimiento vigente está en [Guías numeradas en Odoo](R1_24_GUIAS_ODOO.md). El GET de localidades proporciona `ultimo_secuencial`. Solo se requieren los POST para el registro en RADIS y las consultas posteriores. Las secciones anteriores describen versiones históricas.
+La numeración y el contrato del ERP se describen en [Guías numeradas en Odoo](R1_24_GUIAS_ODOO.md). El GET de localidades proporciona `ultimo_secuencial`. Solo se requieren los POST para el registro en RADIS y las consultas posteriores. Las secciones anteriores describen versiones históricas.
 
 # R1.5.2 — Preparación local sin POST
 

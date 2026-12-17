@@ -1,3 +1,5 @@
+> Desde R1.25, las validaciones individuales permiten procesar el resto del lote. Consulte [Generación por documento](R1_25_GENERACION_POR_DOCUMENTO.md) para actualizar y reintentar salidas.
+
 # R1.24 · Guías numeradas en Odoo 18
 
 **Odoo asigna el número definitivo de cada guía.** RADIS informa el último número usado en la serie. La copia local queda pendiente de registro en el ERP y de autorización electrónica.

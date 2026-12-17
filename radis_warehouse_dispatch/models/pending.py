@@ -71,7 +71,10 @@ class PendingDocument(models.Model):
         # Operators may consume only the exact document after the explicit warehouse check.
         # No new public read ACL on the pending catalog or source_data.
         record=self.sudo().with_company(control.company_id).search([('company_id','=',control.company_id.id),('company_code','=',company),('control_id','=',control.id),('document_type','=','FA'),('document_id','=',doc)],limit=1)
-        if not record or not record.line_ids: raise UserError(_('Documento sin saldo en la última carga. Sincronice pendientes.'))
+        if not record or not record.line_ids:
+            raise UserError(_('El documento ERP %(doc)s de la bodega %(warehouse)s no figura con saldo '
+                              'en la última carga. Sincronice Documentos pendientes y verifique el saldo en RADIS.') %
+                            {'doc':doc, 'warehouse':control.code})
         rows=record.line_ids.sudo().mapped('source_data'); h=rows[0]; products=[]
         for r in rows:
             unit=(r.get('unidad') or '').strip().lower()

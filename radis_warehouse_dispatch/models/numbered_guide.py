@@ -43,7 +43,7 @@ class NumberedDispatch(models.Model):
         return self.env.cr.fetchone()[0]
 
     @api.model
-    def _allocate_guide_numbers(self, loc, count):
+    def _starting_guide_floor(self, loc):
         """Never allow an earlier ERP reservation job to compete for this series."""
         self.flush_model(['state','batch_id','numbered_in_odoo','reservation'])
         self.env.cr.execute("""
@@ -54,7 +54,15 @@ class NumberedDispatch(models.Model):
         """, (loc['establecimiento'],loc['punto_emision'],loc['ruc'],loc['ambiente']))
         if self.env.cr.fetchone():
             raise UserError(_('Resuelva el lote anterior que aún puede reservar números en RADIS para esta serie.'))
-        numbers = validated(guide_numbers.allocate, self.env.cr, loc, self._guide_floor(loc), count)
+        return self._guide_floor(loc)
+
+    @api.model
+    def _allocate_guide_numbers(self, loc, count, floor=None):
+        # The authoritative high-water mark is locked and advanced by the
+        # atomic upsert on every call. Historical rows need only one scan.
+        if floor is None:
+            floor = self._starting_guide_floor(loc)
+        numbers = validated(guide_numbers.allocate, self.env.cr, loc, floor, count)
         names = [guide_numbers.formatted(loc, n) for n in numbers]
         # Logística keys imported guides by company and formatted number.
         if loc['ambiente'] == '2':

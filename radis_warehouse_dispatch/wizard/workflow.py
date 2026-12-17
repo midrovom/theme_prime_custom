@@ -48,7 +48,8 @@ class TransportWorkflow(models.TransientModel):
         company_lock(self.env,self.env.company)
         for d in docs:
             d._lock()
-            if d.company_id!=self.env.company or d.state!='ready': raise UserError(_('Solo despachos por confirmar.'))
+            if d.company_id!=self.env.company:
+                raise AccessError(_('Seleccione únicamente salidas de la empresa activa.'))
         if len(docs.control_id.physical_root_id)!=1: raise UserError(_('Seleccione despachos de un mismo galpón físico.'))
         if not self.start_date or not self.end_date or self.start_date<local_today() or self.end_date<self.start_date:
             raise UserError(_('Fechas inválidas: programe hoy o un día posterior.'))
@@ -58,6 +59,8 @@ class TransportWorkflow(models.TransientModel):
         return docs,code
 
     def _save_transport(self, docs, code):
+        if any(d.state!='ready' for d in docs):
+            raise UserError(_('Solo se puede programar una salida por confirmar.'))
         if any(d.guide_number or d.batch_id for d in docs):
             raise UserError(_('La guía ya tiene número. Los datos de transporte están guardados en la guía.'))
         vals={'planned_transport_id':self.tc_transport_id.id,'planned_driver_id':self.tc_driver_id.id,
@@ -90,12 +93,8 @@ class TransportWorkflow(models.TransientModel):
         docs,code=self._check_local_transport()
         if self.start_date>local_today():
             raise UserError(_('La salida está programada para una fecha futura. Guarde la programación y genere la guía el día de salida.'))
-        generated = docs.filtered('numbered_in_odoo')
-        if generated:
-            if len(generated) == len(docs):
-                return self._generated_window(docs)
-            raise UserError(_('Hay salidas que ya tienen guía. Seleccione solo las que faltan por generar.'))
-        self._check_subdispatch_queue(docs)
+        if all(d.numbered_in_odoo and d.state=='ready' for d in docs):
+            return self._generated_window(docs)
         return self._generate_batch(docs,code)
 
 
