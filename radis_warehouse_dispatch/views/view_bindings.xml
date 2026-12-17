@@ -1,0 +1,203 @@
+<odoo>
+  <!-- Explicit menu-to-view bindings; auxiliary workbench views must never replace operational defaults. -->
+  <record id="bind_action_pick_orders_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_order_kanban"/><field name="act_window_id" ref="action_pick_orders"/>
+  </record>
+  <record id="bind_action_pick_orders_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_order_list"/><field name="act_window_id" ref="action_pick_orders"/>
+  </record>
+  <record id="bind_action_pick_orders_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_order_form"/><field name="act_window_id" ref="action_pick_orders"/>
+  </record>
+  <record id="bind_action_pick_tasks_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_task_kanban"/><field name="act_window_id" ref="action_pick_tasks"/>
+  </record>
+  <record id="bind_action_pick_tasks_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_task_list"/><field name="act_window_id" ref="action_pick_tasks"/>
+  </record>
+  <record id="bind_action_pick_tasks_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_pick_tasks"/>
+  </record>
+  <record id="bind_action_pick_monitor_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_task_kanban"/><field name="act_window_id" ref="action_pick_monitor"/>
+  </record>
+  <record id="bind_action_pick_monitor_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_task_list"/><field name="act_window_id" ref="action_pick_monitor"/>
+  </record>
+  <record id="bind_action_pick_monitor_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_pick_monitor"/>
+  </record>
+  <record id="bind_action_pick_monitor_pivot" model="ir.actions.act_window.view">
+    <field name="sequence" eval="40"/><field name="view_mode">pivot</field>
+    <field name="view_id" ref="view_pick_task_pivot"/><field name="act_window_id" ref="action_pick_monitor"/>
+  </record>
+  <record id="bind_action_pick_monitor_graph" model="ir.actions.act_window.view">
+    <field name="sequence" eval="50"/><field name="view_mode">graph</field>
+    <field name="view_id" ref="view_pick_task_graph"/><field name="act_window_id" ref="action_pick_monitor"/>
+  </record>
+  <record id="bind_action_pick_metrics_pivot" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">pivot</field>
+    <field name="view_id" ref="view_pick_task_pivot"/><field name="act_window_id" ref="action_pick_metrics"/>
+  </record>
+  <record id="bind_action_pick_metrics_graph" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">graph</field>
+    <field name="view_id" ref="view_pick_task_graph"/><field name="act_window_id" ref="action_pick_metrics"/>
+  </record>
+  <record id="bind_action_pick_metrics_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_task_list"/><field name="act_window_id" ref="action_pick_metrics"/>
+  </record>
+  <record id="bind_action_pick_metrics_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="40"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_pick_metrics"/>
+  </record>
+  <record id="bind_action_pick_consolidation_metrics_pivot" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">pivot</field>
+    <field name="view_id" ref="view_pick_consolidation_pivot"/><field name="act_window_id" ref="action_pick_consolidation_metrics"/>
+  </record>
+  <record id="bind_action_pick_consolidation_metrics_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_task_list"/><field name="act_window_id" ref="action_pick_consolidation_metrics"/>
+  </record>
+  <record id="bind_action_pick_consolidation_metrics_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_pick_consolidation_metrics"/>
+  </record>
+  <record id="bind_action_pick_events_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_event_kanban"/><field name="act_window_id" ref="action_pick_events"/>
+  </record>
+  <record id="bind_action_pick_events_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_event_list"/><field name="act_window_id" ref="action_pick_events"/>
+  </record>
+  <record id="bind_action_pending_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pending_document_list"/><field name="act_window_id" ref="action_pending"/>
+  </record>
+  <record id="bind_action_pending_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pending_document_kanban"/><field name="act_window_id" ref="action_pending"/>
+  </record>
+  <record id="bind_action_pending_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pending_document_form"/><field name="act_window_id" ref="action_pending"/>
+  </record>
+  <record id="bind_action_pick_schedule_calendar_calendar" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">calendar</field>
+    <field name="view_id" ref="view_pick_schedule_calendar"/><field name="act_window_id" ref="action_pick_schedule_calendar"/>
+  </record>
+  <record id="bind_action_pick_schedule_calendar_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_order_kanban"/><field name="act_window_id" ref="action_pick_schedule_calendar"/>
+  </record>
+  <record id="bind_action_pick_schedule_calendar_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_order_list"/><field name="act_window_id" ref="action_pick_schedule_calendar"/>
+  </record>
+  <record id="bind_action_pick_schedule_calendar_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="40"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_order_form"/><field name="act_window_id" ref="action_pick_schedule_calendar"/>
+  </record>
+  <record id="bind_action_departure_calendar_calendar" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">calendar</field>
+    <field name="view_id" ref="view_departure_calendar"/><field name="act_window_id" ref="action_departure_calendar"/>
+  </record>
+  <record id="bind_action_departure_calendar_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_kanban"/><field name="act_window_id" ref="action_departure_calendar"/>
+  </record>
+  <record id="bind_action_departure_calendar_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_dispatch_list"/><field name="act_window_id" ref="action_departure_calendar"/>
+  </record>
+  <record id="bind_action_departure_calendar_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="40"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_dispatch_form"/><field name="act_window_id" ref="action_departure_calendar"/>
+  </record>
+  <record id="bind_action_dispatch_preparing_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_kanban"/><field name="act_window_id" ref="action_dispatch_preparing"/>
+  </record>
+  <record id="bind_action_dispatch_preparing_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_dispatch_list"/><field name="act_window_id" ref="action_dispatch_preparing"/>
+  </record>
+  <record id="bind_action_dispatch_preparing_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_dispatch_form"/><field name="act_window_id" ref="action_dispatch_preparing"/>
+  </record>
+  <record id="bind_action_dispatch_ready_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_kanban"/><field name="act_window_id" ref="action_dispatch_ready"/>
+  </record>
+  <record id="bind_action_dispatch_ready_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_dispatch_list"/><field name="act_window_id" ref="action_dispatch_ready"/>
+  </record>
+  <record id="bind_action_dispatch_ready_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_dispatch_form"/><field name="act_window_id" ref="action_dispatch_ready"/>
+  </record>
+  <record id="bind_action_dispatch_history_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_kanban"/><field name="act_window_id" ref="action_dispatch_history"/>
+  </record>
+  <record id="bind_action_dispatch_history_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_dispatch_list"/><field name="act_window_id" ref="action_dispatch_history"/>
+  </record>
+  <record id="bind_action_dispatch_history_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_dispatch_form"/><field name="act_window_id" ref="action_dispatch_history"/>
+  </record>
+  <record id="bind_action_dispatch_confirmed_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_kanban"/><field name="act_window_id" ref="action_dispatch_confirmed"/>
+  </record>
+  <record id="bind_action_dispatch_confirmed_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_dispatch_list"/><field name="act_window_id" ref="action_dispatch_confirmed"/>
+  </record>
+  <record id="bind_action_dispatch_confirmed_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_dispatch_form"/><field name="act_window_id" ref="action_dispatch_confirmed"/>
+  </record>
+  <record id="bind_action_batches_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_dispatch_batch_kanban"/><field name="act_window_id" ref="action_batches"/>
+  </record>
+  <record id="bind_action_batches_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_batch_list"/><field name="act_window_id" ref="action_batches"/>
+  </record>
+  <record id="bind_action_batches_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_batch_form"/><field name="act_window_id" ref="action_batches"/>
+  </record>
+  <record id="bind_action_pick_task_calendar_calendar" model="ir.actions.act_window.view">
+    <field name="sequence" eval="10"/><field name="view_mode">calendar</field>
+    <field name="view_id" ref="view_pick_task_schedule_calendar"/><field name="act_window_id" ref="action_pick_task_calendar"/>
+  </record>
+  <record id="bind_action_pick_task_calendar_kanban" model="ir.actions.act_window.view">
+    <field name="sequence" eval="20"/><field name="view_mode">kanban</field>
+    <field name="view_id" ref="view_pick_task_kanban"/><field name="act_window_id" ref="action_pick_task_calendar"/>
+  </record>
+  <record id="bind_action_pick_task_calendar_list" model="ir.actions.act_window.view">
+    <field name="sequence" eval="30"/><field name="view_mode">list</field>
+    <field name="view_id" ref="view_pick_task_list"/><field name="act_window_id" ref="action_pick_task_calendar"/>
+  </record>
+  <record id="bind_action_pick_task_calendar_form" model="ir.actions.act_window.view">
+    <field name="sequence" eval="40"/><field name="view_mode">form</field>
+    <field name="view_id" ref="view_pick_task_form"/><field name="act_window_id" ref="action_pick_task_calendar"/>
+  </record>
+</odoo>

@@ -1,5 +1,6 @@
 <odoo>
   <record id="view_pick_desk_search" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.order.desk.search</field><field name="model">radis.pick.order</field>
     <field name="arch" type="xml">
       <search>
@@ -15,6 +16,7 @@
     </field>
   </record>
   <record id="view_pick_desk_list" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.order.desk.list</field><field name="model">radis.pick.order</field>
     <field name="arch" type="xml">
       <list create="0" edit="0" delete="0" default_order="preparation_priority desc, preparation_date_start asc, id asc" class="radis_dispatch_list">
@@ -25,8 +27,9 @@
           <button name="action_desk_outputs" string="Ver salidas listas" type="object"/>
         </header>
         <field name="document_number"/><field name="customer"/><field name="control_id" optional="hide"/>
-        <field name="preparation_priority" widget="badge" decoration-danger="preparation_priority == '2'" decoration-warning="preparation_priority == '1'"/>
+        <field name="preparation_priority" widget="badge" decoration-danger="preparation_priority == '2'" decoration-warning="preparation_priority == '1'" decoration-muted="preparation_priority == '0'"/>
         <field name="preparation_date_summary" string="Preparación"/>
+        <field name="preparation_schedule_status" widget="badge" decoration-danger="preparation_schedule_status == 'late'" decoration-success="preparation_schedule_status == 'today'" decoration-info="preparation_schedule_status == 'future'" decoration-warning="preparation_schedule_status == 'deferred'"/>
         <field name="desk_verify"/><field name="desk_ready"/><field name="desk_reserved"/>
         <field name="desk_remaining"/><field name="desk_plan" optional="hide"/><field name="desk_erp" optional="hide"/>
         <field name="desk_ready_count" column_invisible="1"/><field name="pending_consolidation_count" column_invisible="1"/><field name="available_release_count" column_invisible="1"/>
@@ -39,14 +42,20 @@
     </field>
   </record>
   <record id="view_pick_desk_kanban" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.order.desk.kanban</field><field name="model">radis.pick.order</field>
     <field name="arch" type="xml">
       <kanban default_order="preparation_priority desc, preparation_date_start asc, id asc" class="radis_dispatch_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" group_create="0" group_edit="0" group_delete="0">
-        <field name="pending_consolidation_count"/><field name="available_release_count"/><field name="desk_ready_count"/><field name="desk_warning"/><field name="preparation_priority"/>
+        <field name="pending_consolidation_count"/><field name="available_release_count"/><field name="desk_ready_count"/><field name="desk_warning"/><field name="preparation_priority"/><field name="preparation_schedule_status"/>
         <templates><t t-name="card">
-          <div class="d-flex justify-content-between align-items-start gap-2"><strong class="radis_card_title"><field name="document_number"/></strong><field name="preparation_priority" widget="badge"/></div>
+          <div class="radis_card_title"><field name="document_number"/></div>
           <div class="fw-semibold text-break"><field name="customer"/></div>
-          <div class="radis_card_meta"><field name="control_id"/> · <field name="preparation_date_summary"/></div>
+          <div class="radis_card_meta"><field name="control_id"/></div>
+          <div class="radis_task_schedule_strip">
+            <div class="radis_task_schedule_item"><span>Prioridad más alta</span><strong t-att-class="'radis_priority_chip radis_priority_'+(record.preparation_priority.raw_value || '0')"><i class="fa fa-flag" aria-hidden="true"/> <field name="preparation_priority"/></strong></div>
+            <div class="radis_task_schedule_item"><span>Fecha(s) de preparación</span><strong><field name="preparation_date_summary"/></strong></div>
+            <div t-att-class="'radis_schedule_state radis_schedule_'+(record.preparation_schedule_status.raw_value || 'undated')"><field name="preparation_schedule_status"/></div>
+          </div>
           <div class="radis_desk_metrics">
             <div><span>Por consolidar</span><strong><field name="desk_verify"/></strong></div>
             <div><span>Listo para generar salida</span><strong class="text-success"><field name="desk_ready"/></strong></div>
@@ -81,6 +90,7 @@
   <menuitem id="menu_pick_desk" name="Mesa de despacho" parent="menu_dispatch" action="action_pick_desk" sequence="20" groups="group_supervisor"/>
 
   <record id="view_desk_products_search" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.task.desk.search</field><field name="model">radis.pick.task</field>
     <field name="arch" type="xml"><search>
       <field name="document_number"/><field name="product_id"/><field name="sku"/><field name="sector_id"/>
@@ -90,9 +100,14 @@
     </search></field>
   </record>
   <record id="view_desk_products_list" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.task.desk.list</field><field name="model">radis.pick.task</field>
     <field name="arch" type="xml"><list create="0" edit="0" delete="0" default_order="document_number, id">
       <field name="document_number"/><field name="product_id"/><field name="sector_id"/><field name="staging" optional="hide"/>
+      <field name="priority" widget="badge" decoration-danger="priority == '2'" decoration-warning="priority == '1'" decoration-muted="priority == '0'"/>
+      <field name="scheduled_start" string="Fecha de preparación"/>
+      <field name="schedule_status" widget="badge" decoration-danger="schedule_status == 'late'" decoration-success="schedule_status == 'today'" decoration-info="schedule_status == 'future'" decoration-warning="schedule_status == 'deferred'"/>
+      <field name="overdue_days" optional="hide"/>
       <field name="requires_serial" optional="hide"/><field name="desk_task_verify"/><field name="desk_task_ready"/><field name="desk_task_pending"/>
       <field name="desk_task_to_verify" column_invisible="1"/><field name="desk_task_to_release" column_invisible="1"/>
       <button name="action_consolidate" type="object" string="Consolidar / escanear" invisible="not desk_task_to_verify"/>
@@ -100,12 +115,18 @@
     </list></field>
   </record>
   <record id="view_desk_products_kanban" model="ir.ui.view">
+    <field name="priority" eval="90"/>
     <field name="name">radis.pick.task.desk.kanban</field><field name="model">radis.pick.task</field>
     <field name="arch" type="xml"><kanban create="0" edit="0" delete="0" quick_create="0" records_draggable="0" default_order="document_number, id" class="radis_dispatch_cards">
-      <field name="desk_task_to_verify"/><field name="desk_task_to_release"/>
+      <field name="desk_task_to_verify"/><field name="desk_task_to_release"/><field name="priority"/><field name="scheduled_start"/><field name="schedule_status"/><field name="overdue_days"/>
       <templates><t t-name="card">
         <div class="radis_card_meta"><field name="document_number"/> · <field name="sector_id"/></div>
         <div class="radis_card_title"><field name="product_id"/></div>
+        <div class="radis_task_schedule_strip">
+          <div class="radis_task_schedule_item"><span>Prioridad</span><strong t-att-class="'radis_priority_chip radis_priority_'+(record.priority.raw_value || '0')"><i class="fa fa-flag" aria-hidden="true"/> <field name="priority"/></strong></div>
+          <div class="radis_task_schedule_item"><span>Fecha de preparación</span><strong><field name="scheduled_start" t-if="record.scheduled_start.raw_value"/><t t-else="">Sin fecha</t></strong></div>
+          <div t-att-class="'radis_schedule_state radis_schedule_'+(record.schedule_status.raw_value || 'undated')"><field name="schedule_status"/><t t-if="record.schedule_status.raw_value === 'late' and record.overdue_days.raw_value &gt; 0"> · <field name="overdue_days"/> día(s)</t></div>
+        </div>
         <div class="radis_desk_metrics">
           <div><span>Por consolidar</span><strong><field name="desk_task_verify"/></strong></div>
           <div><span>Listo para generar salida</span><strong><field name="desk_task_ready"/></strong></div>
