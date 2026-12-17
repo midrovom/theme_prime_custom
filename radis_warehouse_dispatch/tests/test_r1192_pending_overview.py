@@ -78,7 +78,7 @@ class PendingOverviewTests(unittest.TestCase):
         other = Record(company_id=NS(id=2), control_id=NS(id=3), document_id='A',
                        line_count=4)
         self.set.append(other)
-        self.result('Preparación parcial / saldo por enviar', 1)
+        self.result('Saldo por programar', 1)
         self.assertEqual((other.quick_status, other.quick_free_lines, other.quick_has_plan),
                          ('Por enviar',4,False))
         self.orders.search.assert_called_once()
@@ -107,7 +107,7 @@ class PendingOverviewTests(unittest.TestCase):
         self.result('Sincronizar ERP',0)
 
     def test_partial_balance(self):
-        self.result('Preparación parcial / saldo por enviar',1)
+        self.result('Saldo por programar',1)
 
     def test_confirmed_subdispatch_not_double_counted(self):
         self.task.assigned=100
@@ -115,13 +115,13 @@ class PendingOverviewTests(unittest.TestCase):
         self.releases.search.return_value=[Record(quantity=40,task_id=NS(order_line_id=self.line))]
         self.result('En preparación',0)
         self.doc.line_ids[0].source_data['cantidad_pendiente']=70
-        self.result('Preparación parcial / saldo por enviar',1)
+        self.result('Saldo por programar',1)
 
     def test_deferred_reusable(self):
         self.task.assigned=100
         self.task.remaining=60
         self.task.deferred=True
-        self.result('Preparación parcial / saldo por enviar',1)
+        self.result('Saldo por programar',1)
 
     def test_unassigned_reusable(self):
         self.task.assigned=100
@@ -167,7 +167,7 @@ class PendingOverviewTests(unittest.TestCase):
 
     def test_missing_unit_can_use_original_homologation(self):
         self.doc.line_ids[0].source_data['unidad']=''
-        self.result('Preparación parcial / saldo por enviar',1)
+        self.result('Saldo por programar',1)
 
 
 class PendingFlowTests(unittest.TestCase):

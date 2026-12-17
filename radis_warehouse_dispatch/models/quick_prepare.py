@@ -32,9 +32,42 @@ class QuickWarehouseControl(models.Model):
 class QuickPendingDocument(models.Model):
     _inherit = 'radis.dispatch.pending.document'
 
-    quick_status = fields.Char('Preparación', compute='_quick_overview')
+    quick_status = fields.Char('Planificación', compute='_quick_overview')
     quick_free_lines = fields.Integer('Líneas por enviar', compute='_quick_overview')
     quick_has_plan = fields.Boolean(compute='_quick_overview')
+
+    quick_picked_summary = fields.Char('Preparado en bodega', compute='_quick_picked_overview',
+        help='Cantidades recogidas en Odoo que aún no tienen una salida confirmada. No incluye cantidades solo asignadas.')
+
+    def _quick_picked_overview(self):
+        # Keep this separate from schedule coverage: assigned != picked.
+        key = lambda r: (r.company_id.id, r.control_id.id, r.document_id)
+        orders = self.env['radis.pick.order'].search([
+            ('company_id', 'in', self.company_id.ids), ('control_id', 'in', self.control_id.ids),
+            ('document_id', 'in', self.mapped('document_id')), ('state', '=', 'active')])
+        docs_by_key = {key(doc): doc for doc in self if doc.document_type == 'FA'}
+        active = {key(order): order for order in orders if key(order) in docs_by_key}
+        closed_by_task = defaultdict(float)
+        if active:
+            # Restrict the elevated query to orders already visible to this user.
+            for release in self.env['radis.pick.release'].sudo().search([
+                ('task_id.order_id', 'in', [order.id for order in active.values()]),
+                ('dispatch_id.state', '=', 'confirmed'), ('restored', '=', False)]):
+                closed_by_task[release.task_id.id] += release.quantity
+        units = {'m2': 'm²', 'metro': 'm', 'kg': 'kg',
+                 'unidad': _('ud.'), 'caja': _('cajas'), 'pallet': _('pallets')}
+        for doc in self:
+            order = active.get(key(doc)) if doc.document_type == 'FA' else None
+            totals = defaultdict(float)
+            if order:
+                for task in order.task_ids:
+                    picked = round(task.picked - closed_by_task.get(task.id, 0), 6)
+                    if picked > 0:
+                        totals[task.order_line_id.unit] += picked
+            doc.quick_picked_summary = (' · '.join(
+                '%s %s' % (format(total, '.6f').rstrip('0').rstrip('.').replace('.', ','),
+                           units.get(unit, unit))
+                for unit, total in sorted(totals.items())) if totals else _('Sin preparar'))
 
     def _quick_overview(self):
         # Batch read; no external requests, writes or creation of drafts on list opening.
@@ -105,7 +138,7 @@ class QuickPendingDocument(models.Model):
             elif o.exception_count:
                 doc.quick_status = _('Revisar responsables')
             elif free:
-                doc.quick_status = _('Preparación parcial / saldo por enviar')
+                doc.quick_status = _('Saldo por programar')
             elif o.pending_consolidation_count:
                 doc.quick_status = _('Por consolidar')
             elif o.available_release_count:

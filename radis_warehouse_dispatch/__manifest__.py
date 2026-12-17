@@ -1,7 +1,7 @@
 {
     'name': 'RADIS Warehouse - Despachos',
     'summary': 'Planificación y picking por sectores, consolidación y Logística',
-    'version': '18.0.1.26.0',
+    'version': '18.0.1.27.0',
     'category': 'Inventory/Inventory',
     'author': 'RADIS',
     'license': 'LGPL-3',
@@ -9,7 +9,9 @@
     'data': ['security/groups.xml', 'security/ir.model.access.csv', 'security/rules.xml',
              'data/sequence.xml', 'views/config.xml', 'views/dispatch.xml', 'views/pending.xml', 'views/wizards.xml',
              'views/logistics_link.xml', 'report/guide.xml', 'data/cron.xml', 'views/menu.xml', 'views/planning.xml', 'views/mobile.xml', 'views/visual.xml', 'views/workflow.xml', 'views/task_planning.xml', 'views/packaging.xml', 'views/quick_prepare.xml', 'views/pwa_navigation.xml', 'views/desk.xml', 'views/view_bindings.xml'],
-    'assets': {'web.assets_backend': ['radis_warehouse_dispatch/static/src/scss/mobile.scss', 'radis_warehouse_dispatch/static/src/css/quick_prepare.css', 'radis_warehouse_dispatch/static/src/css/pwa_navigation.css', 'radis_warehouse_dispatch/static/src/js/pwa_menu_logic.js', 'radis_warehouse_dispatch/static/src/js/pwa_navigation.js', 'radis_warehouse_dispatch/static/src/xml/pwa_navigation.xml', 'radis_warehouse_dispatch/static/src/js/quantity_summary.js', 'radis_warehouse_dispatch/static/src/xml/quantity_summary.xml', 'radis_warehouse_dispatch/static/src/js/visual.js', 'radis_warehouse_dispatch/static/src/xml/visual.xml', 'radis_warehouse_dispatch/static/src/scss/visual.scss']},
+    'assets': {'web.assets_backend': ['radis_warehouse_dispatch/static/src/scss/mobile.scss', 'radis_warehouse_dispatch/static/src/css/quick_prepare.css', 'radis_warehouse_dispatch/static/src/css/pwa_navigation.css', 'radis_warehouse_dispatch/static/src/js/pwa_menu_logic.js', 'radis_warehouse_dispatch/static/src/js/pwa_navigation.js', 'radis_warehouse_dispatch/static/src/xml/pwa_navigation.xml', 'radis_warehouse_dispatch/static/src/js/quantity_summary.js', 'radis_warehouse_dispatch/static/src/xml/quantity_summary.xml', 'radis_warehouse_dispatch/static/src/js/visual.js', 'radis_warehouse_dispatch/static/src/xml/visual.xml', 'radis_warehouse_dispatch/static/src/scss/visual.scss',
+                            'radis_warehouse_dispatch/static/src/js/pending_selection.js',
+                            'radis_warehouse_dispatch/static/src/xml/pending_selection.xml']},
     'application': False,
     'installable': True,
 }

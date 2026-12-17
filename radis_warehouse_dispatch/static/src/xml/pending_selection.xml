@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<templates xml:space="preserve">
+    <t t-name="radis_warehouse_dispatch.PendingSelectionButtons">
+        <div t-if="props.showButtons and rwSelection.ids.length" class="d-flex flex-wrap gap-2 align-items-center" role="group" aria-label="Documentos seleccionados">
+            <button type="button" class="btn btn-primary radis_touch"
+                    t-att-disabled="rwSelection.busy" t-on-click="rwPrepare">
+                Enviar a preparar (<t t-esc="rwSelection.ids.length"/>)
+            </button>
+            <button type="button" class="btn btn-outline-secondary radis_touch"
+                    t-att-disabled="rwSelection.busy" t-on-click="rwClear">Limpiar selección</button>
+        </div>
+    </t>
+    <t t-name="radis_warehouse_dispatch.PendingSelectionCard">
+        <button t-if="state and id" type="button"
+                class="btn btn-sm radis_touch w-100 my-2"
+                t-att-class="selected ? 'btn-primary' : 'btn-outline-primary'"
+                t-att-aria-pressed="selected ? 'true' : 'false'"
+                t-att-disabled="state.busy" t-on-click.stop="toggle">
+            <i class="fa me-1" t-att-class="selected ? 'fa-check-square' : 'fa-square-o'" aria-hidden="true"/>
+            <t t-if="selected">Seleccionado</t>
+            <t t-else="">Seleccionar</t>
+        </button>
+    </t>
+</templates>
