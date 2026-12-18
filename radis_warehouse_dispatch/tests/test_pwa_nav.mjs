@@ -14,12 +14,13 @@ const pending = leaf(4,"radis_warehouse_dispatch.menu_pending","Documentos pendi
 const controls = leaf(5,"radis_warehouse_dispatch.menu_dispatch_dashboard","Control despachos");
 const ready = leaf(6,"radis_warehouse_dispatch.menu_ready","Salidas por confirmar");
 const history = leaf(7,"radis_smart_warehouse.menu_history","Historial");
+const desk = leaf(9,"radis_warehouse_dispatch.menu_pick_desk","Mesa de despacho");
 const cfg = leaf(8,"radis_warehouse_dispatch.menu_config","Conexión ERP");
 const section=(id,xmlid,name,childrenTree)=>({id,xmlid,name,childrenTree});
 const tree = (operator, supervisor, admin=false) => section(90,ROOT,"Smart Warehouse", [
     dashboard, ...(operator ? [organize] : []), history,
     section(20,"radis_warehouse_dispatch.menu_dispatch","Despachos",[
-        tasks, ...(supervisor ? [pending, controls,ready] : []),
+        tasks, ...(supervisor ? [pending, controls,ready,desk] : []),
         ...(admin ? [section(21,"radis_warehouse_dispatch.menu_settings","Configuración",[cfg])] : []),
     ]),
 ]);
@@ -28,6 +29,8 @@ test("warehouse operator and dispatch preparer default to their personal queue",
     const nav=buildNavigation(tree(true,false));
     assert.equal(nav.organize.id,organize.id);
     assert.equal(nav.dispatch.id,tasks.id);
+    assert.equal(nav.dispatchLabel,"Mis tareas");
+    assert.equal(nav.desk,null);
     assert.deepEqual(all(nav),[dashboard.id,history.id]);
 });
 test("dispatch preparer without organize permission keeps readonly access", () => {
@@ -39,6 +42,8 @@ test("dispatch preparer without organize permission keeps readonly access", () =
 test("supervisor goes directly to pending documents and finds controls in Más", () => {
     const nav=buildNavigation(tree(true,true));
     assert.equal(nav.dispatch.id,pending.id);
+    assert.equal(nav.dispatchLabel,"Planificar");
+    assert.equal(nav.desk.id,desk.id);
     assert.deepEqual(all(nav),[dashboard.id,history.id,tasks.id,controls.id,ready.id]);
     assert(!all(nav).includes(cfg.id));
 });
@@ -53,7 +58,7 @@ test("active section follows original actions and dynamic picking screens", () =
     const nav=buildNavigation(tree(true,true));
     for (const [action,tab] of [
         [{id:organize.actionID},"organize"],[{id:pending.actionID},"dispatch"],
-        [{id:controls.actionID},"more"],[{tag:"radis_dispatch_visual_pick"},"dispatch"],
+        [{id:controls.actionID},"more"],[{id:desk.actionID},"desk"],[{id:ready.actionID},"desk"],[{tag:"radis_dispatch_visual_pick"},"dispatch"],
         [{res_model:"radis.pick.task"},"dispatch"],[{tag:"radis_smart_warehouse.dashboard"},"organize"]
     ]) assert.equal(currentTab(nav,action),tab);
 });
@@ -88,9 +93,12 @@ test("component navigation calls Odoo menu service and clears outside Warehouse"
     await c.openMenu(c.state.nav.organize,"organize");
     assert.deepEqual(selected,[organize.id]);assert.equal(c.state.more,false);
     assert.equal(c.state.active,"organize");
+    await c.openMenu(c.state.nav.desk,"desk");
+    assert.deepEqual(selected,[organize.id,desk.id]);
+    assert.equal(c.state.active,"desk");
     mod.services.menu.selectMenu=async()=>{throw Error("no")};
     await c.openMenu(c.state.nav.dispatch,"dispatch");
-    assert.equal(c.state.busy,false);assert.equal(c.state.active,"organize");
+    assert.equal(c.state.busy,false);assert.equal(c.state.active,"desk");
     // Device detection changes the bar, not the active native action or selection.
     mod.media.matches=false; mod.media.handler();
     assert.equal(c.state.nav,null);

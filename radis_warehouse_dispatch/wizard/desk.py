@@ -19,6 +19,7 @@ class DeskWizard(models.TransientModel):
     result=fields.Text(readonly=True)
     output_ids=fields.Many2many('radis.dispatch',readonly=True,copy=False)
     has_selection=fields.Boolean(compute='_selection')
+    can_prepare_transport=fields.Boolean(compute='_compute_can_prepare_transport')
 
     @api.depends('line_ids.include')
     def _selection(self):
@@ -65,6 +66,43 @@ class DeskWizard(models.TransientModel):
         for o in self.order_ids: o._guard()
         action=self.env.ref('radis_warehouse_dispatch.action_dispatch_ready').read()[0]
         action['domain']=[('id','in',self.output_ids.ids),('pick_order_id','in',self.order_ids.ids),('state','=','ready')]
+        return action
+
+    def _transport_eligible(self, outputs):
+        return bool(0 < len(outputs) <= 100 and outputs.company_id == self.env.company
+                    and len(outputs.control_id.physical_root_id) == 1
+                    and len({(d.departure_date, d.departure_end) for d in outputs}) == 1
+                    and all(d.state == 'ready' and not d.numbered_in_odoo and not d.batch_id
+                            and not d.transport_saved for d in outputs))
+
+    @api.depends('done','mode','output_ids.state','output_ids.transport_saved','output_ids.numbered_in_odoo','output_ids.batch_id',
+                 'output_ids.departure_date','output_ids.departure_end')
+    @api.depends_context('company')
+    def _compute_can_prepare_transport(self):
+        for wizard in self:
+            wizard.can_prepare_transport = bool(wizard.done and wizard.mode == 'release'
+                                                and wizard._transport_eligible(wizard.output_ids))
+
+    def action_prepare_transport(self):
+        self.ensure_one(); require(self.env,SUP); self.check_access('read')
+        outputs=self.output_ids.exists()
+        if (not self.done or self.mode != 'release' or outputs != self.output_ids
+                or not self._transport_eligible(outputs)):
+            raise UserError(_('Revise las salidas y seleccione las pendientes de un mismo galpón y con la misma programación.'))
+        for d in outputs:
+            d._guard(supervisor=True)
+            if d.pick_order_id not in self.order_ids:
+                raise UserError(_('La salida no corresponde a los documentos de esta revisión.'))
+        if len(outputs)==1:
+            return outputs.action_transport()
+        vals={'company_id':self.env.company.id, 'dispatch_ids':[fields.Command.set(outputs.ids)]}
+        first=outputs[0]
+        if first.departure_date:
+            vals['start_date']=first.departure_date
+            vals['end_date']=first.departure_end or first.departure_date
+        batch=self.env['radis.dispatch.batch.wizard'].create(vals)
+        action=batch._transport_open()
+        action['name']=_('Asignar transporte / generar guías')
         return action
 
     def action_apply(self):

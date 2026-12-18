@@ -5,6 +5,8 @@ const ORGANIZE = "radis_warehouse_dispatch.menu_warehouse_organize";
 const DASHBOARD = "radis_smart_warehouse.menu_dashboard";
 const PENDING = "radis_warehouse_dispatch.menu_pending";
 const MY_TASKS = "radis_warehouse_dispatch.menu_pick_tasks";
+const DESK = "radis_warehouse_dispatch.menu_pick_desk";
+const READY = "radis_warehouse_dispatch.menu_ready";
 const DISPATCH = "radis_warehouse_dispatch.menu_dispatch";
 
 export function menuLeaves(tree) {
@@ -21,7 +23,8 @@ export function buildNavigation(tree) {
     const dispatch = find(PENDING) || find(MY_TASKS);
     // Do not change the normal Odoo UI if the user has no dispatch menu.
     if (!organize || !dispatch) return null;
-    const excluded = new Set([organize.id, dispatch.id]);
+    const desk = find(DESK) || null;
+    const excluded = new Set([organize.id, dispatch.id, desk?.id]);
     const sections = [];
     function visit(node, heading) {
         const children = node.childrenTree || [];
@@ -45,13 +48,14 @@ export function buildNavigation(tree) {
         }
     }
     visit(tree, "");
-    return {organize, dispatch, organizeLabel: organize.xmlid === ORGANIZE ? "Organizar" : "Ubicaciones", sections};
+    return {organize, dispatch, desk, ready: find(READY) || null, dispatchLabel: dispatch.xmlid === PENDING ? "Planificar" : "Mis tareas", organizeLabel: organize.xmlid === ORGANIZE ? "Organizar" : "Ubicaciones", sections};
 }
 
 export function currentTab(nav, action, fallback = "dispatch") {
     if (!nav || !action) return fallback;
     if (action.id && action.id === nav.organize.actionID) return "organize";
     if (action.id && action.id === nav.dispatch.actionID) return "dispatch";
+    if (action.id && nav.desk && (action.id === nav.desk.actionID || action.id === nav.ready?.actionID)) return "desk";
     if (action.id && nav.sections.some((s) => s.items.some((m) => m.actionID === action.id))) return "more";
     if (action.tag === "radis_dispatch_visual_pick" || action.res_model === "radis.pick.task" ||
         action.res_model === "radis.dispatch.pending.document" || action.res_model === "radis.pick.order" ||

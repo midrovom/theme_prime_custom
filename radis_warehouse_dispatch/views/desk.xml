@@ -77,6 +77,8 @@
     <field name="name">Mesa de despacho</field><field name="res_model">radis.pick.order</field><field name="view_mode">list,kanban,form</field>
     <field name="search_view_id" ref="view_pick_desk_search"/>
     <field name="domain">[('state','=','active')]</field>
+    <field name="context">{'search_default_attention': 1}</field>
+    <field name="help" type="html"><p>La mesa muestra por defecto mercadería por verificar, lista para salida o en una salida creada. Las órdenes aún sin recoger están en Preparaciones en curso.</p></field>
   </record>
   <record id="action_pick_desk_list" model="ir.actions.act_window.view">
     <field name="sequence" eval="1"/><field name="view_mode">list</field><field name="view_id" ref="view_pick_desk_list"/><field name="act_window_id" ref="action_pick_desk"/>
@@ -157,7 +159,7 @@
     <field name="name">radis.pick.desk.wizard.form</field><field name="model">radis.pick.desk.wizard</field>
     <field name="arch" type="xml">
       <form class="radis_dispatch_mobile_form radis_desk_review">
-        <field name="done" invisible="1"/><field name="mode" invisible="1"/><field name="has_selection" invisible="1"/><field name="serial_count" invisible="1"/><field name="output_ids" invisible="1"/>
+        <field name="done" invisible="1"/><field name="mode" invisible="1"/><field name="has_selection" invisible="1"/><field name="serial_count" invisible="1"/><field name="output_ids" invisible="1"/><field name="can_prepare_transport" invisible="1"/>
         <div class="alert alert-info" invisible="done or mode != 'consolidate'">Verifique la mercadería presente en el área de consolidación. Desmarque lo que no haya recibido. Para cantidades parciales o series, use Ver productos.</div>
         <div class="alert alert-info" invisible="done or mode != 'release'">Seleccione las cantidades consolidadas que se incluirán en cada salida. No se envía al ERP ni se genera una guía todavía.</div>
         <div class="alert alert-warning" invisible="done or not serial_count">Hay productos con series. Verifíquelos por escaneo desde Ver productos.</div>
@@ -172,11 +174,14 @@
           <field name="verified" nolabel="1"/><label for="verified"/>
         </div>
         <field name="result" nolabel="1" invisible="not done" readonly="1"/>
+        <div class="alert alert-info py-2" invisible="not done or not can_prepare_transport">Continúe con las salidas de este lote sin volver a seleccionarlas. El transporte se revisa antes de guardar o generar las guías.</div>
+        <div class="alert alert-info py-2" invisible="not done or not output_ids or can_prepare_transport">Use Ver salidas si tienen transporte guardado, tienen fechas distintas o pertenecen a distintos galpones.</div>
         <footer>
           <button name="action_apply" type="object" string="Consolidar seleccionados" class="btn-primary" invisible="done or mode != 'consolidate' or not verified or not has_selection"/>
           <button name="action_apply" type="object" string="Crear salidas" class="btn-primary" invisible="done or mode != 'release' or not has_selection"/>
           <button name="action_products" type="object" string="Ver productos" class="btn-secondary" invisible="done"/>
-          <button name="action_outputs" type="object" string="Ver salidas generadas" class="btn-primary" invisible="not done or not output_ids"/>
+          <button name="action_prepare_transport" type="object" string="Asignar transporte / generar guías" class="btn-primary" invisible="not done or not can_prepare_transport"/>
+          <button name="action_outputs" type="object" string="Ver salidas" class="btn-secondary" invisible="not done or not output_ids"/>
           <button name="action_back" type="object" string="Volver a la mesa" class="btn-secondary" invisible="not done"/>
           <button string="Cancelar" special="cancel" class="btn-secondary" invisible="done"/>
         </footer>

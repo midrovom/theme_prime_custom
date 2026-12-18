@@ -124,10 +124,11 @@ class NavigationTests(unittest.TestCase):
         j=(ROOT/'static/src/js/visual.js').read_text()
         self.assertIn("if (this.state.operator) await this.setMode('assign');",j)
 
-    def test_template_has_three_interactive_buttons(self):
+    def test_template_has_core_buttons_and_authorized_desk(self):
         root=ET.parse(ROOT/'static/src/xml/pwa_navigation.xml')
         nav=root.find('.//nav[@class="radis_pwa_bar"]')
-        self.assertEqual(len(nav.findall('button')),3)
+        self.assertEqual(len(nav.findall('button')),4)
+        self.assertIsNotNone(nav.find("button[@t-if='state.nav.desk']"))
         self.assertTrue(all(b.get('t-on-click') for b in nav.findall('button')))
         self.assertIsNotNone(root.find('.//section[@id="radis_pwa_more"]'))
 

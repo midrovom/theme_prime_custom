@@ -4,7 +4,7 @@
   <field name="arch" type="xml">
    <kanban js_class="radis_pending_select_kanban" class="radis_dispatch_cards radis_pending_select_cards" create="0" edit="0" delete="0" quick_create="0" records_draggable="0" group_create="0" group_edit="0" group_delete="0" groups_draggable="0">
     <header><button name="action_sync_from_ui" type="object" string="Sincronizar ERP" display="always"/></header>
-    <field name="quick_has_plan"/><field name="missing_product_count"/><field name="pending_weight_missing"/><field name="pending_pallet_missing"/>
+    <field name="quick_has_plan"/><field name="quick_free_lines"/><field name="missing_product_count"/><field name="pending_weight_missing"/><field name="pending_pallet_missing"/>
     <templates><t t-name="card">
      <div class="d-flex justify-content-between align-items-start gap-2"><div class="radis_card_label">DOCUMENTO ERP</div><field name="quick_status" class="badge text-bg-secondary"/></div>
      <div class="radis_card_title"><field name="document_number"/></div>
@@ -17,7 +17,8 @@
       <div class="radis_task_schedule_item"><span><i class="fa fa-cubes" aria-hidden="true"/> Pallets completos</span><strong><field name="pending_pallet_summary"/></strong></div>
      </div><div class="radis_card_metric"><span>Preparado en bodega</span><strong><field name="quick_picked_summary"/></strong></div><div class="radis_card_metric"><span>Líneas pendientes</span><strong><field name="line_count"/></strong></div>
      <div t-if="record.missing_product_count.raw_value" class="text-warning fw-semibold"><field name="missing_product_count"/> sin producto Odoo</div>
-     <button name="action_plan" type="object" string="Preparar cantidades" class="btn btn-primary radis_touch mt-2">Preparar cantidades</button>
+     <button name="action_plan_selected" type="object" string="Programar saldo disponible" class="btn btn-primary radis_touch mt-2" t-if="record.quick_free_lines.raw_value &gt; 0">Programar saldo disponible</button>
+     <button name="action_plan" type="object" string="Elegir cantidades por producto" class="btn btn-outline-secondary radis_touch mt-2" t-if="record.quick_free_lines.raw_value &gt; 0">Elegir cantidades por producto</button>
      <button name="action_open_preparation" type="object" string="Ver preparación" class="btn btn-outline-secondary radis_touch mt-2" t-if="record.quick_has_plan.raw_value"/></t></templates>
    </kanban>
   </field>

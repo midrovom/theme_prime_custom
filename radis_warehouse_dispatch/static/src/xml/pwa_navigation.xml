@@ -21,7 +21,10 @@
       <i class="fa fa-th-large" aria-hidden="true"/><span t-esc="state.nav.organizeLabel"/>
      </button>
      <button type="button" t-att-class="'radis_pwa_tab '+(state.active === 'dispatch' and !state.more ? 'is-active' : '')" t-att-aria-current="state.active === 'dispatch' and !state.more ? 'page' : undefined" t-att-disabled="state.busy" t-on-click="() => this.openMenu(state.nav.dispatch, 'dispatch')">
-      <i class="fa fa-truck" aria-hidden="true"/><span>Despachos</span>
+      <i class="fa fa-calendar" aria-hidden="true"/><span t-esc="state.nav.dispatchLabel"/>
+     </button>
+     <button t-if="state.nav.desk" type="button" t-att-class="'radis_pwa_tab '+(state.active === 'desk' and !state.more ? 'is-active' : '')" t-att-aria-current="state.active === 'desk' and !state.more ? 'page' : undefined" t-att-disabled="state.busy" t-on-click="() => this.openMenu(state.nav.desk, 'desk')">
+      <i class="fa fa-truck" aria-hidden="true"/><span>Despachar</span>
      </button>
      <button type="button" t-att-class="'radis_pwa_tab '+(state.more or state.active === 'more' ? 'is-active' : '')" t-att-aria-expanded="state.more ? 'true' : 'false'" aria-controls="radis_pwa_more" t-att-disabled="state.busy" t-ref="moreButton" t-on-click="toggleMore">
       <i class="fa fa-ellipsis-h" aria-hidden="true"/><span>Más</span>
